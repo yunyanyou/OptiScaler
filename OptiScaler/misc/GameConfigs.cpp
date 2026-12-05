@@ -245,6 +245,14 @@ const std::vector<GameConfig> gameConfigs = {
         .defaults = { UseNtdllHooks = false },
     },
 
+    // Silver Palace
+    // Kernel hooks required for the Nvngx FG input: the ntdll hook stops seeing loads after the game's
+    // SilverPalaceClient-Win64-ShippingBase.dll starts, so nvngx.dll and sl.interposer.dll weren't caught
+    {
+        .ueExes = { "silverpalaceclient" },
+        .defaults = { UseNtdllHooks = false },
+    },
+
     // Zenless Zone Zero
     // IgnoreTagsWithoutHudlessForFG fixes flipped Unity MVs/Depth
     {
@@ -361,10 +369,12 @@ const std::vector<GameConfig> gameConfigs = {
         .defaults = { EnableFsr2Inputs = false, EnableFsr3Inputs = false, DxgiSpoofing = false },
     },
 
-    // Avatar: Frontiers of Pandora
-    // SL spoof enough to unlock DLSSG, blocked spoofing due to broken RT/performance overhead, Hudfix incompatible
+    // Snowdrop engine: Avatar: Frontiers of Pandora, Star Wars: Outlaws, Rayman Legends Retold
+    // SL spoof enough to unlock everything, DXGI spoofing breaks RT/adds performance overhead in Avatar,
+    // Hudfix incompatible, FSR3 inputs crash as the engine passes its own command list object instead of a D3D12 one
     {
-        .exes = { "afop.exe" },
+        .exes = { "afop.exe", "outlaws.exe", "outlaws_plus.exe", "raymanlegendsretold.exe",
+                  "raymanlegendsretold_steam.exe", "raymanlegendsretold_plus.exe" },
         .defaults = { EnableFsr2Inputs = false, EnableFsr3Inputs = false, DxgiSpoofing = false,
                       WithUpscalerFGInput(FGDisableHUDFix = true) },
     },
@@ -550,9 +560,12 @@ const std::vector<GameConfig> gameConfigs = {
     },
 
     // METRO 2033 Redux, METRO Last Light Redux
+    // SkipD3D11FeatureLevelElevation: the games create several D3D11 devices at startup and crashed after the
+    // elevated first one, they keep the levels they ask for. The D3D12 interop takes 11_0.
     {
         .exes = { "metro.exe" },
         .defaults = { DxgiSpoofing = false },
+        .quirks = { SkipD3D11FeatureLevelElevation },
     },
 
     // Kingdom Come: Deliverance II
@@ -560,14 +573,6 @@ const std::vector<GameConfig> gameConfigs = {
     {
         .exes = { "kingdomcome.exe" },
         .quirks = { DLSSGFrameLatencyWaitable },
-    },
-
-    // Star Wars: Outlaws
-    // SL spoof enough to unlock everything DLSS, Hudfix incompatible
-    {
-        .exes = { "outlaws.exe", "outlaws_plus.exe" },
-        .defaults = { EnableFsr2Inputs = false, EnableFsr3Inputs = false, DxgiSpoofing = false,
-                      WithUpscalerFGInput(FGDisableHUDFix = true) },
     },
 
     // Lies of P

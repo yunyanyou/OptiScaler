@@ -1512,5 +1512,13 @@
  "The driver got flips without usable pacing info.": "UI_The_driver_got_flips_without_usable_pacing_info",
  "The driver has no pacing config for the swapchain.": "UI_The_driver_has_no_pacing_config_for_the_swapchain",
  "The driver hasn't reported on the flips yet.": "UI_The_driver_hasn_t_reported_on_the_flips_yet",
- "OptiSharpen": "UI_OptiSharpen"
+ "OptiSharpen": "UI_OptiSharpen",
+ "FPS: ": "UI_FPS_3",
+ "Hide API": "UI_Hide_API",
+ "Hide API in front of the FPS row": "UI_Hide_API_in_front_of_the_FPS_row",
+ "Hide Upscaler": "UI_Hide_Upscaler",
+ "Constant FPS##flipmeter": "UI_Constant_FPS_flipmeter",
+ "Constant %.0f FPS, paced by %s": "UI_Constant_0f_FPS_paced_by_s",
+ "the driver": "UI_the_driver",
+ "Latency: %.1f ms": "UI_Latency_1f_ms"
 }

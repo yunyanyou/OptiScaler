@@ -1,9 +1,6 @@
 [
- "OptiSharpen Parameters",
- "TAA Wide",
- "TAA Wide 12",
- "Punch 10",
- "Punch 15",
- "Change magnitude",
- "Reset OptiSharpen Values"
+ "Constant FPS##flipmeter",
+ "Constant %.0f FPS, paced by %s",
+ "the driver",
+ "Latency: %.1f ms"
 ]
