@@ -11199,25 +11199,27 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
         if (Config::Instance()->FontSize.has_value())
             fontSize = Config::Instance()->FontSize.value();
 
-        if (Config::Instance()->TTFFontPath.has_value() &&
-            std::filesystem::exists(Config::Instance()->TTFFontPath.value()))
+        static const ImWchar cjk_ranges[] = {
+            0x0020, 0x00FF, 0x2000, 0x206F, 0x3000, 0x30FF,
+            0xFF00, 0xFFEF, 0x4E00, 0x9FFF, 0,
+        };
+        auto dllDir = Util::DllPath().parent_path();
+
+        if (Config::Instance()->TTFFontPath.has_value())
         {
-            io.FontDefault =
-                atlas->AddFontFromFileTTF(wstring_to_string(Config::Instance()->TTFFontPath.value()).c_str(), fontSize,
-                                          &fontConfig, io.Fonts->GetGlyphRangesDefault());
+            std::filesystem::path ttfPath(Config::Instance()->TTFFontPath.value());
+            if (ttfPath.is_relative() && !std::filesystem::exists(ttfPath))
+                ttfPath = dllDir / ttfPath;
+
+            if (std::filesystem::exists(ttfPath))
+            {
+                io.FontDefault =
+                    atlas->AddFontFromFileTTF(wstring_to_string(ttfPath.wstring()).c_str(), fontSize,
+                                              &fontConfig, cjk_ranges);
+            }
         }
         if (io.FontDefault == nullptr)
         {
-            io.FontDefault = atlas->AddFontFromMemoryCompressedBase85TTF(hack_compressed_compressed_data_base85,
-                                                                         fontSize, &fontConfig);
-        
-        // FIX-CJK: 中文字体加载（覆盖 Latin + CJK）
-        {
-            static const ImWchar cjk_ranges[] = {
-                0x0020, 0x00FF, 0x2000, 0x206F, 0x3000, 0x30FF,
-                0xFF00, 0xFFEF, 0x4E00, 0x9FFF, 0,
-            };
-            auto dllDir = Util::DllPath().parent_path();
             std::vector<std::filesystem::path> fontPaths = {
                 dllDir / "font" / "SarasaGothicSC-Regular.ttf",
                 dllDir / "font" / "wqy-microhei.ttc",
@@ -11236,7 +11238,11 @@ void MenuCommon::Init(HWND InHwnd, bool isUWP)
                 }
             }
         }
-}
+        if (io.FontDefault == nullptr)
+        {
+            io.FontDefault = atlas->AddFontFromMemoryCompressedBase85TTF(hack_compressed_compressed_data_base85,
+                                                                         fontSize, &fontConfig);
+        }
     }
 
     if (!Config::Instance()->OverlayMenu.value_or_default())
