@@ -14,6 +14,8 @@
 #include <framegen/ffx/FSRFG_Vk.h>
 #include <framegen/dlssg/DLSSG_Vk.h>
 #include <framegen/reprojection/Reprojection_Vk.h>
+#include <framegen/flipmeter/FlipMeterFG_Vk.h>
+#include <framegen/nvngx/Nvngx_FG.h>
 #include <fsr4/FSR4DriverProviderVk.h>
 
 #include <misc/FrameLimit.h>
@@ -408,6 +410,22 @@ static IFGFeature_Vk* CreateFGFeature()
     {
         state.currentVkFG = new Reprojection_Vk();
     }
+    else if (state.activeFgOutput == FGOutput::FlipMeter)
+    {
+        if (Nvngx_FG::isVulkanAvailable())
+        {
+            state.currentVkFG = new FlipMeterFG_Vk();
+        }
+        else
+        {
+            ImGui::InsertNotification({ ImGuiToastType::Error, 20000,
+                                        "Flip Meter output needs a FG Nvngx Replacement that supports Vulkan" });
+
+            LOG_ERROR("No Nvngx replacement for Vulkan, disabling FGOutput");
+            Config::Instance()->FGOutput.set_volatile_value(FGOutput::NoFG);
+            state.activeFgOutput = Config::Instance()->FGOutput.value_or_default();
+        }
+    }
 
     return state.currentVkFG;
 }
@@ -762,6 +780,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
 
     VkResult result;
     bool timelineSemaphoresEnabled = false;
+    bool antiLagFeatureEnabled = false;
     {
         VulkanDeviceFeatureState deviceFeatures(&localCreateInfo, getPhysicalDeviceFeatures2);
         VulkanDeviceFeatureState* featureState = nullptr;
@@ -773,6 +792,18 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
                                          requestedApiVersion);
 
         timelineSemaphoresEnabled = TimelineSemaphoresEnabled(&localCreateInfo);
+
+        // Checked before deviceFeatures restores the values it modified
+        for (auto* next = static_cast<const VkBaseInStructure*>(localCreateInfo.pNext); next != nullptr;
+             next = next->pNext)
+        {
+            if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD)
+            {
+                antiLagFeatureEnabled =
+                    reinterpret_cast<const VkPhysicalDeviceAntiLagFeaturesAMD*>(next)->antiLag == VK_TRUE;
+                break;
+            }
+        }
 
         result = o_vkCreateDevice(physicalDevice, &localCreateInfo, pAllocator, pDevice);
     }
@@ -852,7 +883,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
 
     if (State::Instance().vkAntiLagSupported)
     {
-        if (result == VK_SUCCESS && o_vkGetDeviceProcAddr)
+        if (result == VK_SUCCESS && o_vkGetDeviceProcAddr && antiLagFeatureEnabled)
         {
             VulkanHooks::o_vkAntiLagUpdateAMD =
                 (PFN_vkAntiLagUpdateAMD) o_vkGetDeviceProcAddr(*pDevice, "vkAntiLagUpdateAMD");
