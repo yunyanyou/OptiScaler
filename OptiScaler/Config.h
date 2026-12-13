@@ -260,25 +260,84 @@ enum class LowLatencyMode : uint32_t
     _
 };
 
+// What fills the parts of the screen that nothing else covers, the values are the shaders' EdgeMode
 enum class ReprojectionFill : uint32_t
 {
-    StrechEdge,
-    Dithering,
-    Noise,
-    Debug,
-    SoftEdge,
+    Debug = 0,
+    StrechEdge = 1,
+    Image = 2, // the image as it was rendered, not moved
+    SoftEdge = 4,
 };
 
 template <> struct EnumConfig<ReprojectionFill>
 {
-    static constexpr auto default_value = ReprojectionFill::Dithering;
+    static constexpr auto default_value = ReprojectionFill::Image;
 
     static constexpr std::pair<ReprojectionFill, std::string_view> mapping[] = {
         { ReprojectionFill::StrechEdge, "strech" },
-        { ReprojectionFill::Dithering, "dithering" },
-        { ReprojectionFill::Noise, "noise" },
+        { ReprojectionFill::Image, "image" },
         { ReprojectionFill::Debug, "debug" },
         { ReprojectionFill::SoftEdge, "soft" }
+    };
+};
+
+// How the moved image, the frame generation and cache fills and the edge fill meet, the values are the shaders'
+// EdgeBlend
+enum class ReprojectionBlend : uint32_t
+{
+    None,
+    Dithering,
+    Noise,
+    Crossfade,
+};
+
+template <> struct EnumConfig<ReprojectionBlend>
+{
+    static constexpr auto default_value = ReprojectionBlend::Dithering;
+
+    static constexpr std::pair<ReprojectionBlend, std::string_view> mapping[] = {
+        { ReprojectionBlend::None, "none" },
+        { ReprojectionBlend::Dithering, "dithering" },
+        { ReprojectionBlend::Noise, "noise" },
+        { ReprojectionBlend::Crossfade, "crossfade" }
+    };
+};
+
+// What the presented frame gets warped to
+enum class ReprojectionSource : uint32_t
+{
+    Auto,   // Mouse, Camera while 3rd person is detected
+    Mouse,  // rotation from the mouse movement
+    Camera, // the newest camera the game has given
+};
+
+template <> struct EnumConfig<ReprojectionSource>
+{
+    static constexpr auto default_value = ReprojectionSource::Auto;
+
+    static constexpr std::pair<ReprojectionSource, std::string_view> mapping[] = {
+        { ReprojectionSource::Auto, "auto" },
+        { ReprojectionSource::Mouse, "mouse" },
+        { ReprojectionSource::Camera, "camera" }
+    };
+};
+
+// How much of the camera movement the warp to a newer game camera follows
+enum class ReprojectionCameraTranslation : uint32_t
+{
+    Full,
+    OrbitOnly, // only the movement that comes from the rotation around the orbit pivot
+    None,
+};
+
+template <> struct EnumConfig<ReprojectionCameraTranslation>
+{
+    static constexpr auto default_value = ReprojectionCameraTranslation::Full;
+
+    static constexpr std::pair<ReprojectionCameraTranslation, std::string_view> mapping[] = {
+        { ReprojectionCameraTranslation::Full, "full" },
+        { ReprojectionCameraTranslation::OrbitOnly, "orbit" },
+        { ReprojectionCameraTranslation::None, "none" }
     };
 };
 
@@ -770,7 +829,8 @@ class Config
     CustomOptional<int> FGFlipMeterInterpolationCount { 1 };
     CustomOptional<float> FGFlipMeterTargetFps { 0.0f }; // Constant frame rate output, 0 = off
     // Reprojection
-    CustomOptional<ReprojectionFill> ReprojectionFillMode { ReprojectionFill::Dithering };
+    CustomOptional<ReprojectionFill> ReprojectionFillMode { ReprojectionFill::Image };
+    CustomOptional<ReprojectionBlend> ReprojectionEdgeBlend { ReprojectionBlend::Dithering };
     CustomOptional<float> ReprojectionDepthCutoff { 0.1f };
     CustomOptional<uint32_t> ReprojectionCutoffExpand { 1 };
     CustomOptional<bool> ReprojectionLateLatch { true };
@@ -778,6 +838,16 @@ class Config
     CustomOptional<bool> ReprojectionParallaxAuto { true };   // estimated from the motion vectors
     CustomOptional<float> ReprojectionParallaxScale { 0.0f }; // when not auto, 0 = rotation only
     CustomOptional<bool> ReprojectionThirdPersonDetection { true };
+    CustomOptional<ReprojectionSource> ReprojectionSourceMode { ReprojectionSource::Auto };
+    CustomOptional<ReprojectionCameraTranslation> ReprojectionTranslationMode { ReprojectionCameraTranslation::Full };
+    // Unreal Engine's game thread camera read from memory as the newest camera, auto = in Unreal Engine games
+    CustomOptional<bool, NoDefault> ReprojectionUeGameThreadCamera;
+    // A game's simulation camera searched for in its memory by value, auto = when the warp follows the game camera, no
+    // other source gives it and the render-time camera comes too late
+    CustomOptional<bool, NoDefault> ReprojectionCameraScan;
+    // Longest wait in the present for a game thread camera newer than the rendered one, ms. auto = a share of the
+    // interval between the game thread's cameras (at most 6 ms), 0 = no waiting
+    CustomOptional<float, NoDefault> ReprojectionCameraWaitMs;
 
     // As per
     // https://github.com/artur-graniszewski/dlss-enabler-main/blob/a92464d468eb0d91ae17befa66c6bf6229f20b9f/Utils/DlssgProxy.cpp#L1033
@@ -821,6 +891,7 @@ class Config
     CustomOptional<bool, NoDefault> ForceVsync;
     CustomOptional<UINT> VsyncInterval { 0 };
     CustomOptional<int, NoDefault> VulkanPresentMode; // VkPresentModeKHR
+    CustomOptional<bool> VsyncThroughVulkan { true }; // D3D games on dxvk/vkd3d-proton
 
     // Old configs for compat reasons
     CustomOptional<bool, NoDefault> _DONTUSE_Fsr4ForceEnableInt8;

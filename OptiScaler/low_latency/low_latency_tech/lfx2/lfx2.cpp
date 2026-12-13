@@ -406,7 +406,7 @@ std::pair<FramePtr, Timestamp> Context::prepare_frame_locked(Timestamp not_befor
         for (const auto& [id, frame] : frames)
             acc = std::max<int64_t>(acc + frame.predicted_error_delta, 0);
 
-        error = acc - BIAS;
+        error = acc - BIAS - queue_lead.load(std::memory_order_relaxed);
     }
 
     auto clamped_error = std::clamp(error, -MAX_ERROR, MAX_ERROR);
@@ -528,6 +528,12 @@ FramePtr ImplicitContext::dequeue(bool critical)
     auto frame = std::move(frame_queue.front());
     frame_queue.pop_front();
     return frame;
+}
+
+size_t ImplicitContext::queued_frames()
+{
+    std::scoped_lock lock(mutex);
+    return frame_queue.size();
 }
 
 void ImplicitContext::reset()
