@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Streamline_Inputs.h"
 #include <Config.h>
+#include <framegen/nvngx/Nvngx_FG.h>
 #include <resource_tracking/ResTrack_dx12.h>
 #include <magic_enum.hpp>
 
@@ -18,6 +19,7 @@ void Sl_Inputs::CheckForFrame(IFGFeature* fg, uint32_t frameId)
                   _currentFrameId, _lastPresentFrameId, _isFrameFinished);
 
         _isFrameFinished = false;
+        _startedWithoutFrameId = true;
 
         fg->StartNewFrame();
         _currentIndex = fg->GetIndex();
@@ -32,8 +34,12 @@ void Sl_Inputs::CheckForFrame(IFGFeature* fg, uint32_t frameId)
         _isFrameFinished = false;
         //_lastPresentFrameId = frameId - 1;
 
-        fg->StartNewFrame();
-        _currentIndex = fg->GetIndex();
+        if (!std::exchange(_startedWithoutFrameId, false))
+        {
+            fg->StartNewFrame();
+            _currentIndex = fg->GetIndex();
+        }
+
         _currentFrameId = frameId;
         _frameIdIndex[_currentIndex] = _currentFrameId;
     }
@@ -103,7 +109,12 @@ bool Sl_Inputs::setConstants(const sl::Constants& values, uint32_t frameId)
         if (data.motionVectorsJittered)
             fgConstants.flags |= FG_Flags::JitteredMVs;
 
-        if (data.motionVectorsDilated)
+        if (data.motionVectorsDilated == sl::Boolean::eTrue)
+            _streamlineMvDilated = true;
+
+        const bool useUpscalerLowResMv = ShouldUseUpscalerLowResMV();
+
+        if (data.motionVectorsDilated && !useUpscalerLowResMv)
             fgConstants.flags |= FG_Flags::DisplayResolutionMVs;
 
         if (config->FGAsync.value_or_default())
@@ -112,13 +123,15 @@ bool Sl_Inputs::setConstants(const sl::Constants& values, uint32_t frameId)
         if (infiniteDepth)
             fgConstants.flags |= FG_Flags::InfiniteDepth;
 
+        const bool targetHighResMv = useUpscalerLowResMv ? false : (data.motionVectorsDilated == sl::Boolean::eTrue);
+
         if (config->FGXeFGDepthInverted.value_or_default() != (data.depthInverted == sl::Boolean::eTrue) ||
             config->FGXeFGJitteredMV.value_or_default() != (data.motionVectorsJittered == sl::Boolean::eTrue) ||
-            config->FGXeFGHighResMV.value_or_default() != (data.motionVectorsDilated == sl::Boolean::eTrue))
+            config->FGXeFGHighResMV.value_or_default() != targetHighResMv)
         {
             config->FGXeFGDepthInverted = (data.depthInverted == sl::Boolean::eTrue);
             config->FGXeFGJitteredMV = (data.motionVectorsJittered == sl::Boolean::eTrue);
-            config->FGXeFGHighResMV = (data.motionVectorsDilated == sl::Boolean::eTrue);
+            config->FGXeFGHighResMV = targetHighResMv;
             LOG_DEBUG("XeFG DepthInverted: {}", config->FGXeFGDepthInverted.value_or_default());
             LOG_DEBUG("XeFG JitteredMV: {}", config->FGXeFGJitteredMV.value_or_default());
             LOG_DEBUG("XeFG HighResMV: {}", config->FGXeFGHighResMV.value_or_default());
@@ -253,11 +266,14 @@ bool Sl_Inputs::setConstants(const sl::Constants& values, uint32_t frameId)
         // Streamline is not 100% clear on if we should multiply by resolution or not.
         // But UE games and Dead Rising expect that multiplication to be done, even if the scale is 1.0.
         // bool multiplyByResolution = dataCopy.mvecScale.x != 1.f || dataCopy.mvecScale.y != 1.f;
-        bool multiplyByResolution = true;
-        if (multiplyByResolution)
-            fgOutput->SetMVScale(data.mvecScale.x * mvsWidth, data.mvecScale.y * mvsHeight);
-        else
-            fgOutput->SetMVScale(data.mvecScale.x, data.mvecScale.y);
+        if (!useUpscalerLowResMv)
+        {
+            bool multiplyByResolution = true;
+            if (multiplyByResolution)
+                fgOutput->SetMVScale(data.mvecScale.x * mvsWidth, data.mvecScale.y * mvsHeight);
+            else
+                fgOutput->SetMVScale(data.mvecScale.x, data.mvecScale.y);
+        }
 
         float cameraPos[3] = { data.cameraPos.x, data.cameraPos.y, data.cameraPos.z };
 
@@ -464,6 +480,12 @@ bool Sl_Inputs::reportResource(const sl::ResourceTag& tag, void* cmdBuffer, uint
 
     if (type == FG_ResourceType::Velocity)
     {
+        if (NeedsUpscalerLowResMV() && (width > state.currentFeature->RenderWidth() || _streamlineMvDilated))
+        {
+            _streamlineMvDilated = true;
+            return false;
+        }
+
         // Track locally for dispatch logic
         mvsWidth = width;
         mvsHeight = height;
@@ -530,8 +552,44 @@ void Sl_Inputs::markPresent(uint64_t frameId)
     std::scoped_lock lock(_frameBoundaryMutex);
     LOG_TRACE("frameId: {}", frameId);
     _isFrameFinished = true;
+    _startedWithoutFrameId = false;
     _lastPresentFrameId = static_cast<uint32_t>(frameId);
 
     if (auto fg = State::Instance().CurrentFG(); fg != nullptr)
         fg->SetFrameCount(frameId);
+}
+
+bool Sl_Inputs::NeedsUpscalerLowResMV() const
+{
+    const auto& state = State::Instance();
+    const bool needsMatchedMv =
+        state.activeFgOutput == FGOutput::XeFG ||
+        (state.activeFgOutput == FGOutput::FlipMeter && Nvngx_FG::ActiveType() != FGNvngxReplacement::FFX);
+
+    return state.activeFgInput == FGInput::DLSSG && needsMatchedMv && state.currentFeature != nullptr &&
+           state.currentFeature->LowResMV();
+}
+
+bool Sl_Inputs::ShouldUseUpscalerLowResMV() const
+{
+    return NeedsUpscalerLowResMV() && _streamlineMvDilated;
+}
+
+void Sl_Inputs::EnsureFrameStartedForUpscaler(IFGFeature* fg)
+{
+    if (fg == nullptr)
+        return;
+
+    std::scoped_lock lock(_frameBoundaryMutex);
+
+    if (_isFrameFinished && _currentFrameId != 0)
+    {
+        _isFrameFinished = false;
+        _startedWithoutFrameId = true;
+
+        fg->StartNewFrame();
+        _currentIndex = fg->GetIndex();
+        _currentFrameId++;
+        _frameIdIndex[_currentIndex] = _currentFrameId;
+    }
 }

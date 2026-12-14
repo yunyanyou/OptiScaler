@@ -453,6 +453,12 @@ static int OutputMaxInterpolationCount()
             return xefgMax;
     }
 
+    if (state.activeFgOutput == FGOutput::FlipMeter)
+    {
+        if (const int maxFakeFrames = Nvngx_FG::getMaxFakeFramesCount(); maxFakeFrames > 1)
+            return maxFakeFrames;
+    }
+
     return 1;
 }
 

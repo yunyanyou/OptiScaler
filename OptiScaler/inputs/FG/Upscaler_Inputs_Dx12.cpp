@@ -94,9 +94,56 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
     // FSR Camera values
     auto camera = UpscalerInputs::GetCameraValues(*InParameters, feature);
 
-    auto fg = State::Instance().currentFG;
+    auto& state = State::Instance();
+    auto fg = state.currentFG;
 
-    if (fg == nullptr || State::Instance().activeFgInput != FGInput::Upscaler || _device == nullptr)
+    if (fg == nullptr)
+        return;
+
+    if (state.slFGInputs.ShouldUseUpscalerLowResMV())
+    {
+        if (!state.isShuttingDown && fg->IsActive() && !fg->IsPaused() && Config::Instance()->IsFGEnabled() &&
+            state.currentSwapchain != nullptr)
+        {
+            if (fg->Mutex.getOwner() == 2)
+            {
+                LOG_TRACE("Waiting for present!");
+                fg->Mutex.lock(4);
+                fg->Mutex.unlockThis(4);
+            }
+
+            state.slFGInputs.EnsureFrameStartedForUpscaler(fg);
+
+            float mvScaleX = 0.0f;
+            float mvScaleY = 0.0f;
+            InParameters->Get(NVSDK_NGX_Parameter_MV_Scale_X, &mvScaleX);
+            InParameters->Get(NVSDK_NGX_Parameter_MV_Scale_Y, &mvScaleY);
+            fg->SetMVScale(mvScaleX, mvScaleY);
+
+            ID3D12Resource* paramVelocity = nullptr;
+            if (InParameters->Get(NVSDK_NGX_Parameter_MotionVectors, &paramVelocity) != NVSDK_NGX_Result_Success)
+                InParameters->Get(NVSDK_NGX_Parameter_MotionVectors, (void**) &paramVelocity);
+
+            if (paramVelocity != nullptr)
+            {
+                Dx12Resource setResource {};
+                setResource.type = FG_ResourceType::Velocity;
+                setResource.cmdList = InCmdList;
+                setResource.resource = paramVelocity;
+                setResource.state = (D3D12_RESOURCE_STATES) Config::Instance()->MVResourceBarrier.value_or(
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                setResource.validity = FG_ResourceValidity::ValidNow;
+                setResource.width = feature->RenderWidth();
+                setResource.height = feature->RenderHeight();
+
+                fg->SetResource(&setResource);
+            }
+        }
+
+        return;
+    }
+
+    if (state.activeFgInput != FGInput::Upscaler || _device == nullptr)
         return;
 
     auto fgConstants = UpscalerInputs::GetFGConstants(feature);

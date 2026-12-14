@@ -16,9 +16,11 @@ class Sl_Inputs
     double _cameraOrigin[3] {};
     std::atomic<bool> _gameFGOff = false;
     std::atomic<bool> _inputsUntagged = false;
+    std::atomic<bool> _streamlineMvDilated = false;
 
     std::mutex _frameBoundaryMutex;
     bool _isFrameFinished = true;
+    bool _startedWithoutFrameId = false;
 
     uint32_t _currentFrameId = 0;
     uint32_t _currentIndex = -1;
@@ -39,6 +41,9 @@ class Sl_Inputs
     void reportTagState(const sl::ResourceTag& tag);
     void reportEngineType(sl::EngineType type) { engineType = type; };
     void reportGameMode(sl::DLSSGMode mode) { _gameFGOff = mode == sl::DLSSGMode::eOff; };
+    bool NeedsUpscalerLowResMV() const;
+    bool ShouldUseUpscalerLowResMV() const;
+    void EnsureFrameStartedForUpscaler(IFGFeature* fg);
     bool dispatchFG();
     void markPresent(uint64_t frameId);
 
