@@ -1765,4 +1765,10 @@ inline void InitChineseSimplifiedTable(std::unordered_map<int, const char*>& tab
     table[static_cast<int>(LK::UI_Edge_fill)] = "边缘填充";
     table[static_cast<int>(LK::UI_Edge_blend)] = "边缘混合";
     table[static_cast<int>(LK::UI_V_Sync_Through)] = "通过垂直同步";
+    table[static_cast<int>(LK::UI_Tab_Custom)] = "自定义";
+    table[static_cast<int>(LK::UI_Tab_Upscaling)] = "超分";
+    table[static_cast<int>(LK::UI_Tab_Latency)] = "延迟";
+    table[static_cast<int>(LK::UI_Tab_Textures)] = "纹理";
+    table[static_cast<int>(LK::UI_Tab_Compatibility)] = "兼容性";
+    table[static_cast<int>(LK::UI_Tab_Status)] = "状态";
 }

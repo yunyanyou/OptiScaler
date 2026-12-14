@@ -1753,4 +1753,10 @@ inline void InitEnglishTable(std::unordered_map<int, const char*>& table) {
     table[static_cast<int>(LK::UI_Edge_fill)] = "Edge fill";
     table[static_cast<int>(LK::UI_Edge_blend)] = "Edge blend";
     table[static_cast<int>(LK::UI_V_Sync_Through)] = "V-Sync Through";
+    table[static_cast<int>(LK::UI_Tab_Custom)] = "Custom";
+    table[static_cast<int>(LK::UI_Tab_Upscaling)] = "Upscaling";
+    table[static_cast<int>(LK::UI_Tab_Latency)] = "Latency";
+    table[static_cast<int>(LK::UI_Tab_Textures)] = "Textures";
+    table[static_cast<int>(LK::UI_Tab_Compatibility)] = "Compatibility";
+    table[static_cast<int>(LK::UI_Tab_Status)] = "Status";
 }

@@ -1747,6 +1747,12 @@ enum class LK {
     UI_Edge_fill,
     UI_Edge_blend,
     UI_V_Sync_Through,
+    UI_Tab_Custom,
+    UI_Tab_Upscaling,
+    UI_Tab_Latency,
+    UI_Tab_Textures,
+    UI_Tab_Compatibility,
+    UI_Tab_Status,
     COUNT
 };
 
