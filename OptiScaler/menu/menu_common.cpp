@@ -10634,16 +10634,17 @@ void MenuCommon::RenderMainMenuTabs(RenderMenuContext& ctx)
     // Boxes of a tab come from GetMenuBoxes, by the label of the tab
     // clang-format off
     static const Tab tabs[] = {
-        { "main", "Custom", RenderCustomTab },
-        { "main", "Upscaling", RenderUpscalerStateMessage },
+        { "main", "Custom", RenderCustomTab, nullptr, [](RenderMenuContext&) { return L("自定义", "Custom"); } },
+        { "main", "Upscaling", RenderUpscalerStateMessage, nullptr, [](RenderMenuContext&) { return L("超分", "Upscaling"); } },
         { "main", LOC(UI_Frame_Gen) },
-        { "main", "Latency" },
-        { "system", "Textures", nullptr, [](RenderMenuContext& c) { return c.state.swapchainApi != Vulkan; } },
-        { "system", "Compatibility" },
+        { "main", "Latency", nullptr, nullptr, [](RenderMenuContext&) { return L("延迟", "Latency"); } },
+        { "system", "Textures", nullptr, [](RenderMenuContext& c) { return c.state.swapchainApi != Vulkan; },
+          [](RenderMenuContext&) { return L("纹理", "Textures"); } },
+        { "system", "Compatibility", nullptr, nullptr, [](RenderMenuContext&) { return L("兼容性", "Compatibility"); } },
         { "advanced", LOC(UI_Menu) },
         { "advanced", LOC(UI_Quirks), RenderQuirksSettings, [](RenderMenuContext& c) { return QuirksTabVisible(c.state); },
           [](RenderMenuContext& c) { return QuirksTabLabel(c.state); } },
-        { "advanced", "Status" },
+        { "advanced", "Status", nullptr, nullptr, [](RenderMenuContext&) { return L("状态", "Status"); } },
     };
     // clang-format on
 
