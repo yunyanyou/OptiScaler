@@ -11055,6 +11055,10 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
     }
     ShowTooltip(LOC(UI_Compatibility_list_known_issues_and_FG_options_explained));
 
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("bilibili 小雲浅浅 汉化");
+
     ImGui::SameLine();
 
     const auto saveLabel = LOC(BTN_Save_Settings_164);
@@ -11065,7 +11069,7 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
                               ImGui::CalcTextSize(closeLabel, nullptr, true).x + style.FramePadding.x * 4.0f + 6.0f;
 
     float avail = ImGui::GetContentRegionAvail().x;
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - rightButtonsWidth);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, avail - rightButtonsWidth));
 
     if (ImGui::Button(saveLabel))
         config->SaveIni();
