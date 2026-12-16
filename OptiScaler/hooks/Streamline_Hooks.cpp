@@ -1,6 +1,7 @@
 #include <pch.h>
 
 #include "Streamline_Hooks.h"
+#include "Vulkan_Hooks.h"
 
 #include <Util.h>
 #include <Config.h>
@@ -366,12 +367,6 @@ sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVe
         // return so that localFeaturesToLoad is valid
         return o_slInit(localPref, sdkVersion);
     }
-
-    // bool hookSetTag =
-    //     (State::Instance().activeFgInput == FGInput::NvngxFG || State::Instance().activeFgInput == FGInput::DLSSG);
-
-    // if (hookSetTag)
-    //     localPref->flags &= ~(sl::PreferenceFlags::eAllowOTA | sl::PreferenceFlags::eLoadDownloadedPlugins);
 
     // To prevent mixed up OTA situations
     if (Config::Instance()->DisableOTA.value_or_default())
@@ -1827,9 +1822,6 @@ sl::Result StreamlineHooks::hkslReflexSetOptions(const sl::ReflexOptions& option
     if (o_slReflexSetOptions == nullptr)
         return sl::Result::eErrorFeatureMissing;
 
-    reflexGamesLastMode = options.mode;
-    reflexGamesLastOptions = options;
-
     sl::ReflexOptions newOptions = options;
 
     if (Config::Instance()->FN_ForceReflex == ForceReflex::ForceEnable)
@@ -1846,12 +1838,6 @@ sl::Result StreamlineHooks::hkslReflexSleep(const sl::FrameToken& frame)
 {
     if (o_slReflexSleep == nullptr)
         return sl::Result::eErrorFeatureMissing;
-
-    // if (State::Instance().activeFgOutput == FGOutput::DLSSG && StreamlineProxy::IsD3D12Inited() &&
-    //     Config::Instance()->FGDLSSGUseGamesReflexMarkers.value_or_default())
-    //{
-    //     return StreamlineProxy::ReflexSleep()(frame);
-    // }
 
     return o_slReflexSleep(frame);
 }
@@ -1982,8 +1968,6 @@ bool StreamlineHooks::hkreflex_slSetConstants_sl1(const void* data, uint32_t fra
     static sl1::ReflexConstants constants {};
     constants = *(const sl1::ReflexConstants*) data;
 
-    reflexGamesLastMode = (sl::ReflexMode) constants.mode;
-
     LOG_DEBUG("mode: {}, frameIndex: {}, id: {}", (uint32_t) constants.mode, frameIndex, id);
 
     if (Config::Instance()->FN_ForceReflex == ForceReflex::ForceEnable)
@@ -2049,12 +2033,6 @@ sl::Result StreamlineHooks::hkslPCLSetMarker(sl::PCLMarker marker, const sl::Fra
         LOG_WARN("Null frame token for marker {}", (uint32_t) marker);
         return o_slPCLSetMarker(marker, frame);
     }
-
-    // if (State::Instance().activeFgOutput == FGOutput::DLSSG && StreamlineProxy::IsD3D12Inited() &&
-    //     Config::Instance()->FGDLSSGUseGamesReflexMarkers.value_or_default())
-    //{
-    //     return StreamlineProxy::PCLSetMarker()(marker, frame);
-    // }
 
     // HACK for broken games
     if (State::Instance().gameQuirks & GameQuirk::FixSlSimulationMarkers)
@@ -2217,6 +2195,16 @@ void StreamlineHooks::hkcommon_slSetParameters_sl1(void* params)
         o_common_slSetParameters_sl1(params);
 }
 
+// Streamline's vkQueuePresentKHR returns the result of this one instead of the present's, the game would never see that
+// its swapchain has to be recreated
+VkResult StreamlineHooks::hkcommon_slHookVkAfterPresent()
+{
+    const auto result = o_common_slHookVkAfterPresent != nullptr ? o_common_slHookVkAfterPresent() : VK_SUCCESS;
+    const auto request = VulkanHooks::TakeRecreateRequest();
+
+    return result == VK_SUCCESS ? request : result;
+}
+
 void* StreamlineHooks::hkcommon_slGetPluginFunction(PFN_slGetPluginFunction original, const char* functionName,
                                                     void* caller)
 {
@@ -2235,34 +2223,13 @@ void* StreamlineHooks::hkcommon_slGetPluginFunction(PFN_slGetPluginFunction orig
         return &hkcommon_slSetParameters_sl1;
     }
 
-    return original(functionName);
-}
-
-void StreamlineHooks::updateForceReflex()
-{
-    // Not needed for Streamline v1 as slSetConstants is sent every frame
-    if (o_slReflexSetOptions)
+    if (strcmp(functionName, "slHookVkAfterPresent") == 0)
     {
-        // Game's chain can point to its stack
-        sl::ReflexOptions options = reflexGamesLastOptions;
-        options.next = nullptr;
-
-        auto forceReflex = Config::Instance()->FN_ForceReflex.value_or_default();
-
-        if (forceReflex == ForceReflex::ForceEnable)
-            options.mode = sl::ReflexMode::eLowLatencyWithBoost;
-        else if (forceReflex == ForceReflex::ForceDisable)
-            options.mode = sl::ReflexMode::eOff;
-        else if (forceReflex == ForceReflex::InGame)
-            options.mode = reflexGamesLastMode;
-
-        auto result = o_slReflexSetOptions(options);
-        if (result != sl::Result::eOk)
-        {
-            LOG_WARN("Failed to update Reflex mode with error code: {} ({:X})", magic_enum::enum_name(result),
-                     (UINT) result);
-        }
+        o_common_slHookVkAfterPresent = (PFN_slHookVkAfterPresent) original(functionName);
+        return o_common_slHookVkAfterPresent != nullptr ? (void*) &hkcommon_slHookVkAfterPresent : nullptr;
     }
+
+    return original(functionName);
 }
 
 void StreamlineHooks::updateDlssgOptions()
@@ -2794,33 +2761,18 @@ void StreamlineHooks::clearPluginPointersInRange(uintptr_t base, size_t size)
     clear(systemCaps, "systemCaps");
     clear(systemCapsSl15, "systemCapsSl15");
     clear(o_common_slSetParameters_sl1, "o_common_slSetParameters_sl1");
+    clear(o_common_slHookVkAfterPresent, "o_common_slHookVkAfterPresent");
 }
 
 // Caller holds pluginMutex(plugin)
-void StreamlineHooks::releaseSlot(SlPlugin plugin, size_t index, bool detach)
+void StreamlineHooks::releaseSlot(SlPlugin plugin, size_t index)
 {
     auto& slot = pluginSlots[(size_t) plugin][index];
 
     if (slot.module == nullptr)
         return;
 
-    const bool alive = isSlotAlive(slot);
-
-    if (detach && alive)
-    {
-        DetourTransactionBegin();
-        DetourUpdateThread(GetCurrentThread());
-        DetourDetach(&(PVOID&) slot.original, (PVOID) slotDetour(plugin, index));
-
-        if (auto r = DetourTransactionCommit(); r != NO_ERROR)
-        {
-            LOG_ERROR("Failed to unhook {} ({:X}): {:X}", pluginName(plugin), (size_t) slot.module, r);
-            return;
-        }
-
-        LOG_DEBUG("Unhooked {} at {:X}", pluginName(plugin), (size_t) slot.module);
-    }
-    else if (!alive)
+    if (!isSlotAlive(slot))
     {
         // Never touch the memory, it's gone or belongs to another image now
         LOG_DEBUG("{} at {:X} is no longer loaded, releasing its hook slot", pluginName(plugin), (size_t) slot.module);
@@ -2862,7 +2814,7 @@ void StreamlineHooks::releaseDeadSlots(SlPlugin plugin)
         const auto& slot = pluginSlots[(size_t) plugin][i];
 
         if (slot.module != nullptr && !isSlotAlive(slot))
-            releaseSlot(plugin, i, false);
+            releaseSlot(plugin, i);
     }
 }
 
@@ -2956,13 +2908,6 @@ void StreamlineHooks::hookPlugin(SlPlugin plugin, HMODULE module)
     LOG_TRACE("Hooked {} at {:X} (slot {}): {}", name, (size_t) module, index, wstring_to_string(slot.path));
 }
 
-// Caller holds pluginMutex(plugin)
-void StreamlineHooks::unhookPlugin(SlPlugin plugin)
-{
-    for (size_t i = 0; i < kMaxPluginInstances; i++)
-        releaseSlot(plugin, i, true);
-}
-
 bool StreamlineHooks::isPluginHooked(SlPlugin plugin)
 {
     for (const auto& slot : pluginSlots[(size_t) plugin])
@@ -3016,12 +2961,6 @@ void StreamlineHooks::onModuleFreed(PVOID module)
 
 // SL DLSS
 
-void StreamlineHooks::unhookDlss()
-{
-    LOG_FUNC();
-    unhookPlugin(SlPlugin::Dlss);
-}
-
 void StreamlineHooks::hookDlss(HMODULE slDlss)
 {
     LOG_FUNC();
@@ -3029,12 +2968,6 @@ void StreamlineHooks::hookDlss(HMODULE slDlss)
 }
 
 // SL DLSSD
-
-void StreamlineHooks::unhookDlssd()
-{
-    LOG_FUNC();
-    unhookPlugin(SlPlugin::Dlssd);
-}
 
 void StreamlineHooks::hookDlssd(HMODULE slDlssd)
 {
@@ -3044,12 +2977,6 @@ void StreamlineHooks::hookDlssd(HMODULE slDlssd)
 
 // SL DLSSG
 
-void StreamlineHooks::unhookDlssg()
-{
-    LOG_FUNC();
-    unhookPlugin(SlPlugin::Dlssg);
-}
-
 void StreamlineHooks::hookDlssg(HMODULE slDlssg)
 {
     LOG_FUNC();
@@ -3057,12 +2984,6 @@ void StreamlineHooks::hookDlssg(HMODULE slDlssg)
 }
 
 // Local SL DLSSG
-
-void StreamlineHooks::unhookLocalDlssg()
-{
-    LOG_FUNC();
-    unhookPlugin(SlPlugin::LocalDlssg);
-}
 
 void StreamlineHooks::hookLocalDlssg(HMODULE slDlssg)
 {
@@ -3072,12 +2993,6 @@ void StreamlineHooks::hookLocalDlssg(HMODULE slDlssg)
 
 // SL REFLEX
 
-void StreamlineHooks::unhookReflex()
-{
-    LOG_FUNC();
-    unhookPlugin(SlPlugin::Reflex);
-}
-
 void StreamlineHooks::hookReflex(HMODULE slReflex)
 {
     LOG_FUNC();
@@ -3086,12 +3001,6 @@ void StreamlineHooks::hookReflex(HMODULE slReflex)
 
 // SL PCL
 
-void StreamlineHooks::unhookPcl()
-{
-    LOG_FUNC();
-    unhookPlugin(SlPlugin::Pcl);
-}
-
 void StreamlineHooks::hookPcl(HMODULE slPcl)
 {
     LOG_FUNC();
@@ -3099,15 +3008,6 @@ void StreamlineHooks::hookPcl(HMODULE slPcl)
 }
 
 // SL COMMON
-
-void StreamlineHooks::unhookCommon()
-{
-    LOG_FUNC();
-    unhookPlugin(SlPlugin::Common);
-
-    systemCaps = nullptr;
-    systemCapsSl15 = nullptr;
-}
 
 void StreamlineHooks::hookCommon(HMODULE slCommon)
 {
