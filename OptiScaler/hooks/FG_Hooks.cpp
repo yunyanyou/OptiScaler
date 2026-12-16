@@ -20,6 +20,7 @@
 #include <misc/IdentifyGpu.h>
 #include <hooks/Reflex_Hooks.h>
 #include <low_latency/input/input_common.h>
+#include <low_latency/low_latency_tech/ll_latencyflex2.h>
 #include <menu/menu_overlay_dx.h>
 #include <imgui/ImGuiNotify.hpp>
 #include <wrapped/wrapped_swapchain.h>
@@ -121,6 +122,10 @@ static void SetFGQueues(ID3D12CommandQueue* cq, ID3D12CommandQueue* presentQueue
     LOG_INFO("FG output: {}, FG queue: {:X}, present queue: {:X}, state queue: {:X}",
              (int) State::Instance().activeFgOutput, (size_t) cq, (size_t) presentQueue,
              (size_t) State::Instance().currentCommandQueue);
+
+    // Its work doesn't belong to a game frame
+    if (presentQueue != cq)
+        LatencyFlex2::notify_out_of_band(presentQueue);
 
     std::scoped_lock lock(resizeFenceMutex);
 
@@ -1224,36 +1229,6 @@ HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Wi
 
     _skipResize1 = true;
 
-    // Release swapchain backbuffers to prevent errors when resizing
-    //    if (State::Instance().activeFgOutput == FGOutput::XeFG)
-    //    {
-    //        for (UINT i = 0; i < 8; i++)
-    //        {
-    //            ID3D12Resource* backBuffer = nullptr;
-    //            auto bbResult = This->GetBuffer(i, IID_PPV_ARGS(&backBuffer));
-    //
-    //            if (bbResult == S_OK)
-    //            {
-    //                LOG_DEBUG("Backbuffer {}: {:X}", i, (size_t) backBuffer);
-    //                auto refCount = backBuffer->Release();
-    //                while (refCount > XEFG_RESOURCE_REF_LIMIT)
-    //                {
-    //                    LOG_DEBUG("Releasing backbuffer {}: RefCount {}", i, refCount);
-    //                    refCount = backBuffer->Release();
-    //                }
-    //
-    // #if (XEFG_RESOURCE_REF_LIMIT == 0)
-    //                oldBackBuffers.push_back(backBuffer);
-    // #endif
-    //            }
-    //            else
-    //            {
-    //                LOG_DEBUG("GetBuffer failed for index {}: {:X}", i, (UINT) bbResult);
-    //                break;
-    //            }
-    //        }
-    //    }
-
     HRESULT result;
     {
         ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
@@ -1458,36 +1433,6 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
     // Release menu render targets
     if (Config::Instance()->OverlayMenu.value_or_default())
         MenuOverlayDx::CleanupRenderTarget(false, NULL);
-
-    // Release swapchain backbuffers to prevent errors when resizing
-    //    if (State::Instance().activeFgOutput == FGOutput::XeFG)
-    //    {
-    //        for (UINT i = 0; i < 8; i++)
-    //        {
-    //            ID3D12Resource* backBuffer = nullptr;
-    //            auto bbResult = This->GetBuffer(i, IID_PPV_ARGS(&backBuffer));
-    //
-    //            if (bbResult == S_OK)
-    //            {
-    //                LOG_DEBUG("Backbuffer {}: {:X}", i, (size_t) backBuffer);
-    //                auto refCount = backBuffer->Release();
-    //                while (refCount > XEFG_RESOURCE_REF_LIMIT)
-    //                {
-    //                    LOG_DEBUG("Releasing backbuffer {}: RefCount {}", i, refCount);
-    //                    refCount = backBuffer->Release();
-    //                }
-    //
-    // #if (XEFG_RESOURCE_REF_LIMIT == 0)
-    //                oldBackBuffers.push_back(backBuffer);
-    // #endif
-    //            }
-    //            else
-    //            {
-    //                LOG_DEBUG("GetBuffer failed for index {}: {:X}", i, (UINT) bbResult);
-    //                break;
-    //            }
-    //        }
-    //    }
 
     HRESULT result;
     {

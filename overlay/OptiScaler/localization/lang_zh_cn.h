@@ -1771,4 +1771,6 @@ inline void InitChineseSimplifiedTable(std::unordered_map<int, const char*>& tab
     table[static_cast<int>(LK::UI_Tab_Textures)] = "纹理";
     table[static_cast<int>(LK::UI_Tab_Compatibility)] = "兼容性";
     table[static_cast<int>(LK::UI_Tab_Status)] = "状态";
+    table[static_cast<int>(LK::UI_LatencyFleX_1)] = "LatencyFleX 1";
+    table[static_cast<int>(LK::UI_LatencyFleX_1_mode)] = "LatencyFleX 1 模式";
 }

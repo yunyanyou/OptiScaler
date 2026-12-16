@@ -12,6 +12,8 @@
 
 #include "Hook_Utils.h"
 
+#include <vulkan/vulkan.h>
+
 struct Adapter
 {
     LUID id {};
@@ -137,8 +139,8 @@ class StreamlineHooks
     typedef void (*PFN_slSetParameters_sl1)(void* params);
     typedef bool (*PFN_setVoid)(void* self, const char* key, void** value);
     typedef const char* (*PFN_slGetPluginJSONConfig_sl1)();
+    typedef VkResult (*PFN_slHookVkAfterPresent)();
 
-    static void updateForceReflex();
     static void updateDlssgOptions();
 
     static void unhookInterposer();
@@ -151,41 +153,34 @@ class StreamlineHooks
     // Streamline can load a newer copy, reject it (e.g. OTA denylist) and keep using the older one,
     // so hooking a new copy must never remove the hook from a copy that is still loaded.
     // A slot is released only after the loader really unmapped its module (see onModuleFreed).
-    // Callers of hook*/unhook* must hold the matching mutexHook* (same as before).
+    // Callers of hook* must hold the matching mutexHook* (same as before).
     // A thread holding the loader lock can wait for a mutexHook*, so never take the loader lock while holding one:
     // no GetModuleHandle/GetModuleFileName/GetProcAddress/LoadLibrary, look those up before locking.
 
-    static void unhookDlss();
     static void hookDlss(HMODULE slDlss);
     static inline std::mutex mutexHookDlss;
     static inline HMODULE hookedDlssModule = nullptr; // most recently hooked live copy
 
-    static void unhookDlssg();
     static void hookDlssg(HMODULE slDlssg);
     static inline std::mutex mutexHookDlssg;
     static inline HMODULE hookedDlssgModule = nullptr;
 
-    static void unhookLocalDlssg();
     static void hookLocalDlssg(HMODULE slDlssg);
     static inline std::mutex mutexHookLocalDlssg;
     static inline HMODULE hookedLocalDlssgModule = nullptr;
 
-    static void unhookReflex();
     static void hookReflex(HMODULE slReflex);
     static inline std::mutex mutexHookReflex;
     static inline HMODULE hookedReflexModule = nullptr;
 
-    static void unhookPcl();
     static void hookPcl(HMODULE slPcl);
     static inline std::mutex mutexHookPcl;
     static inline HMODULE hookedPclModule = nullptr;
 
-    static void unhookDlssd();
     static void hookDlssd(HMODULE slDlssd);
     static inline std::mutex mutexHookDlssd;
     static inline HMODULE hookedDlssdModule = nullptr;
 
-    static void unhookCommon();
     static void hookCommon(HMODULE slCommon);
     static inline std::mutex mutexHookCommon;
     static inline HMODULE hookedCommonModule = nullptr;
@@ -243,10 +238,9 @@ class StreamlineHooks
     static HMODULE& activePluginModule(SlPlugin plugin);
 
     static void hookPlugin(SlPlugin plugin, HMODULE module);
-    static void unhookPlugin(SlPlugin plugin);
     static bool isPluginHooked(SlPlugin plugin);
     static bool isSlotAlive(const PluginHookSlot& slot);
-    static void releaseSlot(SlPlugin plugin, size_t index, bool detach);
+    static void releaseSlot(SlPlugin plugin, size_t index);
     static void releaseDeadSlots(SlPlugin plugin);
     static void clearPluginPointersInRange(uintptr_t base, size_t size);
 
@@ -399,8 +393,6 @@ class StreamlineHooks
                                                    void* caller);
 
     // Reflex
-    inline static sl::ReflexMode reflexGamesLastMode = sl::ReflexMode::eOff;
-    inline static sl::ReflexOptions reflexGamesLastOptions {};
     inline static PFN_slSetConstants_sl1 o_reflex_slSetConstants_sl1 = nullptr;
     inline static PFN_slOnPluginLoad o_reflex_slOnPluginLoad = nullptr;
     inline static decltype(&slReflexSetOptions) o_slReflexSetOptions = nullptr;
@@ -425,12 +417,14 @@ class StreamlineHooks
     inline static PFN_slOnPluginLoad o_common_slOnPluginLoad = nullptr;
     inline static PFN_slSetParameters_sl1 o_common_slSetParameters_sl1 = nullptr;
     inline static PFN_setVoid o_setVoid = nullptr;
+    inline static PFN_slHookVkAfterPresent o_common_slHookVkAfterPresent = nullptr;
 
     static bool hkcommon_slOnPluginLoad(sl::param::IParameters* params, const char* loaderJSON,
                                         const char** pluginJSON);
     static void* hkcommon_slGetPluginFunction(PFN_slGetPluginFunction original, const char* functionName, void* caller);
     static void hkcommon_slSetParameters_sl1(void* params);
     static bool hk_setVoid(void* self, const char* key, void** value);
+    static VkResult hkcommon_slHookVkAfterPresent();
 
     // Logging
     static char* trimStreamlineLog(const char* msg);
@@ -464,4 +458,5 @@ class StreamlineHooks
     VALIDATE_MEMBER_HOOK(hkcommon_slOnPluginLoad, PFN_slOnPluginLoad)
     VALIDATE_MEMBER_HOOK(hkcommon_slSetParameters_sl1, PFN_slSetParameters_sl1)
     VALIDATE_MEMBER_HOOK(hk_setVoid, PFN_setVoid)
+    VALIDATE_MEMBER_HOOK(hkcommon_slHookVkAfterPresent, PFN_slHookVkAfterPresent)
 };

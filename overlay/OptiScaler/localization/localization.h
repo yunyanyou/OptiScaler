@@ -1753,6 +1753,8 @@ enum class LK {
     UI_Tab_Textures,
     UI_Tab_Compatibility,
     UI_Tab_Status,
+    UI_LatencyFleX_1,
+    UI_LatencyFleX_1_mode,
     COUNT
 };
 
