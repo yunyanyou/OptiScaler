@@ -5005,39 +5005,38 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         ImGui::InsertNotification(notification);
     };
 
-    SectionTitle("Frame Generation");
-    ShowTooltip("Which copium do you choose?");
+    SectionTitle(LOC(SEP_Frame_Generation_172));
+    ShowTooltip(LOC(Which_copium_do));
 
     if (ImGui::BeginTable("fgSelection", 1, ImGuiTableFlags_SizingStretchSame))
     {
         ImGui::TableNextColumn();
 
-        PopulateCombo("FG Input", config->FGInput, inputOptions);
-        ShowTooltip("The data source to be used for FG\n"
-                    "The native FG which the game supports");
+        PopulateCombo(LOC(LBL_FG_Input), config->FGInput, inputOptions);
+        ShowTooltip(LOC(The_data_source));
 
         ImGui::TableNextColumn();
 
         if (replaceFgOutputWithNvngx)
         {
             // Disable None?
-            nvngxCombo("FG Nvngx");
-            ShowTooltip(nvngxTooltip("What backend to use instead of the real DLSSG").c_str());
+            nvngxCombo(LOC(UI_FG_Nvngx));
+            ShowTooltip(nvngxTooltip(LOC(UI_What_backend_to_use_instead_of_the_real_DLSSG)).c_str());
         }
         else
         {
-            PopulateCombo("FG Output", config->FGOutput, outputOptions);
-            ShowTooltip("The FG that you will actually be using");
+            PopulateCombo(LOC(LBL_FG_Output), config->FGOutput, outputOptions);
+            ShowTooltip(LOC(The_FG_that));
         }
 
         if (showNvngxFgDowndown)
         {
             ImGui::TableNextColumn();
 
-            nvngxCombo("FG Nvngx Replacement");
+            nvngxCombo(LOC(UI_FG_Nvngx_Replacement));
             ShowTooltip(nvngxTooltip(config->FGOutput == FGOutput::FlipMeter
                                          ? "What backend generates the frames"
-                                         : "What backend to use instead of the real DLSSG")
+                                         : LOC(UI_What_backend_to_use_instead_of_the_real_DLSSG))
                             .c_str());
         }
 
@@ -5051,9 +5050,9 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
             auto provider = config->FSRFGProvider.value_or("");
 
-            if (ImGui::BeginCombo("FSR FG Provider", provider.empty() ? "Default" : provider.c_str()))
+            if (ImGui::BeginCombo(LOC(UI_FSR_FG_Provider), provider.empty() ? LOC(Default) : provider.c_str()))
             {
-                if (ImGui::Selectable("Default", provider.empty()))
+                if (ImGui::Selectable(LOC(Default), provider.empty()))
                     config->FSRFGProvider.reset();
 
                 for (auto& name : customFsrFgs)
@@ -5155,13 +5154,13 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     {
         ImGui::PushItemWidth(150.0f * menuResScale);
 
-        if (RenderRatioOverrideSlider("Override DLSSG Ratio", config->FGDLSSGOverrideInterpolationCount,
+        if (RenderRatioOverrideSlider(LOC(UI_Override_DLSSG_Ratio), config->FGDLSSGOverrideInterpolationCount,
                                       dlssgOverrideMax))
         {
             LOG_DEBUG("DLSSG Interpolation Count set to: {}",
                       config->FGDLSSGOverrideInterpolationCount.has_value()
                           ? std::to_string(config->FGDLSSGOverrideInterpolationCount.value())
-                          : std::string("Default"));
+                          : std::string(LOC(Default)));
 
             StreamlineHooks::updateDlssgOptions();
         }
@@ -5176,7 +5175,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         ImGui::SameLine(0.0f, 16.0f);
 
         if (bool dynamicMFG = config->FGDLSSGOverrideForceDMFG.value_or_default();
-            ImGui::Checkbox("Force Dynamic MFG", &dynamicMFG))
+            ImGui::Checkbox(LOC(CHK_Force_Dynamic_Mfg_34), &dynamicMFG))
         {
             config->FGDLSSGOverrideForceDMFG = dynamicMFG;
             StreamlineHooks::updateDlssgOptions();
@@ -5185,11 +5184,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         ImGui::BeginDisabled(state.dlssgLastSetMode != sl::DLSSGMode::eDynamic);
         static float fpsTarget = config->FGDLSSGFramerateTargetDMFG.value_or_default();
         const float fpsSliderMax = (float) std::max(200, refreshRate);
-        ImGui::SliderFloat("DMFG FPS Target", &fpsTarget, 0, fpsSliderMax, "%.0f");
+        ImGui::SliderFloat(LOC(UI_DMFG_FPS_Target), &fpsTarget, 0, fpsSliderMax, "%.0f");
 
-        ShowTooltip("An active limit of 0 means auto-detect the display refresh rate");
+        ShowTooltip(LOC(TIP_An_Active_Limit_Of_204));
 
-        if (ImGui::Button("Apply Target"))
+        if (ImGui::Button(LOC(BTN_Apply_Target_136)))
         {
             config->FGDLSSGFramerateTargetDMFG = fpsTarget;
             StreamlineHooks::updateDlssgOptions();
@@ -5197,7 +5196,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
         ImGui::SameLine(0.0f, 16.0f);
 
-        if (ImGui::Button("Reset Target"))
+        if (ImGui::Button(LOC(BTN_Reset_Target_137)))
         {
             fpsTarget = 0.0f;
             config->FGDLSSGFramerateTargetDMFG.reset();
@@ -5213,9 +5212,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         // Reprojection has its own "Show static elements" for the same compare
         if (state.activeFgOutput != FGOutput::Reprojection)
         {
-            ImGui::Checkbox("Show Detected UI", &state.fgHudlessCompare);
-            ShowTooltip("Needs HUDless texture to compare with final image.\n"
-                        "UI elements and ONLY UI elements should have a pink tint!");
+            ImGui::Checkbox(LOC(CHK_Show_Detected_Ui_35), &state.fgHudlessCompare);
+            ShowTooltip(LOC(Needs_HUDless_texture));
         }
 
         const auto isUsingUIAny = fgOutput->IsUsingUIAny();
@@ -5223,12 +5221,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         ImGui::BeginDisabled(!isUsingUIAny);
 
         if (bool drawUIOverFG = config->FGDrawUIOverFG.value_or_default();
-            ImGui::Checkbox("Draw UI over", &drawUIOverFG))
+            ImGui::Checkbox(LOC(CHK_Draw_Ui_Over_36), &drawUIOverFG))
         {
             config->FGDrawUIOverFG = drawUIOverFG;
         }
-        ShowTooltip("Draws UI resource over the final image\n"
-                    "If no UI visible, enable this!");
+        ShowTooltip(LOC(Draws_UI_resource));
 
         ImGui::EndDisabled();
 
@@ -5237,11 +5234,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         ImGui::BeginDisabled(!isUsingUIAny || !config->FGDrawUIOverFG.value_or_default());
 
         if (bool uiPremultipliedAlpha = config->FGUIPremultipliedAlpha.value_or_default();
-            ImGui::Checkbox("UI Premult. alpha", &uiPremultipliedAlpha))
+            ImGui::Checkbox(LOC(CHK_Ui_Premult_Alpha_37), &uiPremultipliedAlpha))
         {
             config->FGUIPremultipliedAlpha = uiPremultipliedAlpha;
         }
-        ShowTooltip("If UI is too bright, disable this option");
+        ShowTooltip(LOC(UI_If_UI_is_too_bright_disable_this_option));
 
         ImGui::EndDisabled();
     }
@@ -5258,7 +5255,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
     if (outputSettings || nvngxInput || showHudCutoff)
     {
-        if (auto ch = ScopedCollapsingHeader("Advanced FG Settings"); ch.IsHeaderOpen())
+        if (auto ch = ScopedCollapsingHeader(LOC(Advanced_FG_Settings)); ch.IsHeaderOpen())
         {
             ScopedIndent indent {};
             ImGui::Spacing();
@@ -5269,7 +5266,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 bool disableUI = config->FGDisableUI.value_or_default();
                 ImGui::BeginDisabled(!nvngxInput && !fgOutput->IsUsingUIAny() && !disableUI);
 
-                if (ImGui::Checkbox("Disable UI texture", &disableUI))
+                if (ImGui::Checkbox(LOC(CHK_Disable_Ui_Texture_38), &disableUI))
                 {
                     config->FGDisableUI = disableUI;
 
@@ -5288,7 +5285,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 bool disableHudless = config->FGDisableHudless.value_or_default();
                 ImGui::BeginDisabled(!nvngxInput && !fgOutput->IsUsingHudlessAny() && !disableHudless);
 
-                if (ImGui::Checkbox("Disable HUDless", &disableHudless))
+                if (ImGui::Checkbox(LOC(CHK_Disable_Hudless_39), &disableHudless))
                     config->FGDisableHudless = disableHudless;
 
                 ShowTooltip(nvngxInput ? "For when the game sends HUDless, but you want to disable it\n"
@@ -5307,52 +5304,50 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 if (validNowInput)
                 {
                     bool depthValidNow = config->FGDepthValidNow.value_or_default();
-                    if (ImGui::Checkbox("Depth as ValidNow", &depthValidNow))
+                    if (ImGui::Checkbox(LOC(CHK_Depth_As_Validnow_40), &depthValidNow))
                         config->FGDepthValidNow = depthValidNow;
 
-                    ShowTooltip("Will use more VRAM, but Uniscaler needs this\n"
-                                "Maybe some other games might need too");
+                    ShowTooltip(LOC(Will_use_more));
 
                     ImGui::SameLine(0.0f, 16.0f);
 
                     bool velocityValidNow = config->FGVelocityValidNow.value_or_default();
-                    if (ImGui::Checkbox("Velocity as ValidNow", &velocityValidNow))
+                    if (ImGui::Checkbox(LOC(CHK_Velocity_As_Validnow_41), &velocityValidNow))
                         config->FGVelocityValidNow = velocityValidNow;
 
-                    ShowTooltip("Will use more VRAM, but Uniscaler needs this\n"
-                                "Maybe some other games might need too");
+                    ShowTooltip(LOC(Will_use_more));
 
                     bool hudlessValidNow = config->FGHudlessValidNow.value_or_default();
-                    if (ImGui::Checkbox("HUDless as ValidNow", &hudlessValidNow))
+                    if (ImGui::Checkbox(LOC(CHK_Hudless_As_Validnow_42), &hudlessValidNow))
                         config->FGHudlessValidNow = hudlessValidNow;
 
-                    ShowTooltip("Will use more VRAM, but some games might need this");
+                    ShowTooltip(LOC(TIP_Will_Use_More_Vram_208));
 
                     ImGui::SameLine(0.0f, 16.0f);
                 }
 
                 bool firstHudless = config->FGOnlyAcceptFirstHudless.value_or_default();
-                if (ImGui::Checkbox("Accept First HUDless", &firstHudless))
+                if (ImGui::Checkbox(LOC(CHK_Accept_First_Hudless_43), &firstHudless))
                     config->FGOnlyAcceptFirstHudless = firstHudless;
 
-                ShowTooltip("If source tags more than one HUDless, only use the first one");
+                ShowTooltip(LOC(TIP_If_Source_Tags_More_209));
 
                 // FFX API inputs can tag HUDless at both config and dispatch
                 if (state.activeFgInput == FGInput::FSRFG)
                 {
                     bool skipConfig = config->FSRFGSkipConfigForHudless.value_or_default();
-                    if (ImGui::Checkbox("Skip Config for HUDless", &skipConfig))
+                    if (ImGui::Checkbox(LOC(UI_Skip_Config_for_HUDless), &skipConfig))
                         config->FSRFGSkipConfigForHudless = skipConfig;
 
-                    ShowTooltip("Do not use HUDless set at ffxConfig");
+                    ShowTooltip(LOC(UI_Do_not_use_HUDless_set_at_ffxConfig));
 
                     ImGui::SameLine(0.0f, 16.0f);
 
                     bool skipDispatch = config->FSRFGSkipDispatchForHudless.value_or_default();
-                    if (ImGui::Checkbox("Skip Dispatch for HUDless", &skipDispatch))
+                    if (ImGui::Checkbox(LOC(UI_Skip_Dispatch_for_HUDless), &skipDispatch))
                         config->FSRFGSkipDispatchForHudless = skipDispatch;
 
-                    ShowTooltip("Do not use HUDless set at ffxDispatch");
+                    ShowTooltip(LOC(UI_Do_not_use_HUDless_set_at_ffxDispatch));
                 }
             }
 
@@ -5371,34 +5366,32 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                     primaryGpu.fsr4Support == FSR4Support::None && !primaryGpu.d3d12IsVkd3dProton && !isUnrealEngine)
                 {
                     if (bool makeDepthCopy = config->NvngxFGMakeDepthCopy.value_or_default();
-                        ImGui::Checkbox("Fix broken visuals", &makeDepthCopy))
+                        ImGui::Checkbox(LOC(CHK_Fix_Broken_Visuals_84), &makeDepthCopy))
                     {
                         config->NvngxFGMakeDepthCopy = makeDepthCopy;
                     }
-                    ShowTooltip("Makes a copy of the depth buffer\nCan fix broken visuals in some games on AMD "
-                                "GPUs under Windows\nCan cause stutters, so best to use only when necessary");
+                    ShowTooltip(LOC(Makes_a_copy));
                 }
             }
 
             if (outputSettings)
             {
-                if (bool skipReset = config->FGSkipReset.value_or_default(); ImGui::Checkbox("Skip Reset", &skipReset))
+                if (bool skipReset = config->FGSkipReset.value_or_default(); ImGui::Checkbox(LOC(CHK_Skip_Reset_44), &skipReset))
                 {
                     config->FGSkipReset = skipReset;
                 }
 
-                ShowTooltip("Don't use reset signals from FG Inputs");
+                ShowTooltip(LOC(TIP_Don_T_Use_Reset_210));
 
                 ImGui::PushItemWidth(80.0f * menuResScale);
 
                 auto frameAhead = config->FGAllowedFrameAhead.value_or_default();
-                if (ImGui::InputInt("Frame Ahead", &frameAhead, 1, 1) && frameAhead > 0 && frameAhead < 4)
+                if (ImGui::InputInt(LOC(UI_Frame_Ahead), &frameAhead, 1, 1) && frameAhead > 0 && frameAhead < 4)
                 {
                     config->FGAllowedFrameAhead = frameAhead;
                 }
 
-                ShowTooltip("Number of frames the FG is allowed to be ahead of the game\n"
-                            "Might prevent FG on/off switching, but also might cause issues");
+                ShowTooltip(LOC(Number_of_frames));
 
                 ImGui::PopItemWidth();
 
@@ -5407,17 +5400,17 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 {
                     ImGui::SameLine(0.0f, 16.0f);
 
-                    const char* ftSources[] = { "Input", "Opti", "Zero" };
-                    const char* ftSourceInfos[] = { "Uses frametimes provided by\nDLSSG or FSR-FG ",
-                                                    "Uses frametimes calculated by Opti",
-                                                    "Let XeFG to handle frametimes" };
+                    const char* ftSources[] = { LOC(UI_Input), "Opti", LOC(UI_Zero) };
+                    const char* ftSourceInfos[] = { LOC(UI_Uses_frametimes_provided_by_nDLSSG_or_FSR_FG),
+                                                    LOC(UI_Uses_frametimes_calculated_by_Opti),
+                                                    LOC(UI_Let_XeFG_to_handle_frametimes) };
 
                     auto currentSet = (int) config->FTInput.value_or_default();
                     auto currentSourceCount = state.activeFgOutput == FGOutput::XeFG ? 3 : 2;
 
                     ImGui::PushItemWidth(95.0f * menuResScale);
 
-                    if (ImGui::BeginCombo("FT Input", ftSources[currentSet]))
+                    if (ImGui::BeginCombo(LOC(LBL_FT_Input), ftSources[currentSet]))
                     {
                         for (size_t i = 0; i < currentSourceCount; i++)
                         {
@@ -5436,20 +5429,18 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
                     ImGui::PopItemWidth();
 
-                    ShowTooltip("Select source for frametime\n"
-                                "Might help frame pacing and stutter issues");
+                    ShowTooltip(LOC(Select_source_for));
                 }
             }
 
             if (showHudCutoff)
             {
                 float fgHudCutoff = config->FGHudCutoff.value_or_default();
-                if (ImGui::SliderFloat("Hud Cutoff", &fgHudCutoff, 0.00f, 1.0f, "%.2f"))
+                if (ImGui::SliderFloat(LOC(UI_Hud_Cutoff), &fgHudCutoff, 0.00f, 1.0f, "%.2f"))
                     config->FGHudCutoff = fgHudCutoff;
 
                 ShowTooltip(nvngxInput ? "Cutoffs transparency from UI to help with interpolation\n0.0 is auto"
-                                       : "Cutoffs transparency from UI to help with interpolation\n"
-                                         "You can use Show Detected UI to see the difference\n0.0 is auto");
+                                       : LOC(Cutoffs_transparency_from));
             }
         }
     }
@@ -7406,7 +7397,7 @@ void MenuCommon::RenderFramerateSettings(RenderMenuContext& ctx)
             if (InputXeLL::IsNative())
                 currentMethod = LOC(UI_Game_s_XeLL);
             else if (activeOutput == LowLatencyMode::AntiLag2)
-                currentMethod = "FSR Anti-Lag 2.0";
+                currentMethod = LOC(UI_FSR_Anti_Lag_2_0);
             else if (activeOutput == LowLatencyMode::LatencyFlex1)
                 currentMethod = "LatencyFleX 1";
             else if (activeOutput == LowLatencyMode::AntiLagVk)
@@ -7525,15 +7516,15 @@ void MenuCommon::RenderLowLatencySettings(RenderMenuContext& ctx)
 
     // In the order they are shown, not the enum's: its values are saved in the ini
     static std::vector<MenuOption<LowLatencyMode>> lowLatencyOutput = {
-        { LowLatencyMode::None, "None" },
-        { LowLatencyMode::Auto, "Auto" },
+        { LowLatencyMode::None, LOC(UI_None) },
+        { LowLatencyMode::Auto, LOC(UI_Auto) },
         { LowLatencyMode::LatencyFlex1, "LatencyFleX 1" },
-        { LowLatencyMode::LatencyFlex2, "LatencyFleX 2" },
-        { LowLatencyMode::AntiLag2, "FSR Anti-Lag 2.0" },
+        { LowLatencyMode::LatencyFlex2, LOC(UI_LatencyFleX_2) },
+        { LowLatencyMode::AntiLag2, LOC(UI_FSR_Anti_Lag_2_0) },
         { LowLatencyMode::XeLL, "XeLL" },
         { LowLatencyMode::AntiLagVk, LOC(UI_AntiLag_Vk) },
         { LowLatencyMode::Reflex, "Reflex" },
-        { LowLatencyMode::FpsLimiter, "FPS Limiter", "Only limits the FPS" },
+        { LowLatencyMode::FpsLimiter, LOC(UI_FPS_Limiter), LOC(UI_Only_limits_the_FPS) },
     };
 
     auto outputOption = [](LowLatencyMode mode) -> MenuOption<LowLatencyMode>&
@@ -7632,7 +7623,7 @@ void MenuCommon::RenderLowLatencySettings(RenderMenuContext& ctx)
 
         disable(outputOption(LowLatencyMode::LatencyFlex1), optiXefg, "Not with XeFG");
 
-        outputOption(LowLatencyMode::Auto).label = "Auto";
+        outputOption(LowLatencyMode::Auto).label = LOC(UI_Auto);
         outputOption(LowLatencyMode::Auto).tooltip =
             vulkan             ? "The GPU's own: AntiLag on AMD, Reflex on Nvidia, otherwise LatencyFleX 2 "
                                  "(LatencyFleX 1 without the device features it needs)"
@@ -7644,15 +7635,15 @@ void MenuCommon::RenderLowLatencySettings(RenderMenuContext& ctx)
         if (optiXefg)
         {
             auto& autoTooltip = outputOption(LowLatencyMode::Auto).tooltip;
-            autoTooltip = "XeLL, XeFG paces with it.";
+            autoTooltip = LOC(UI_XeLL_XeFG_paces_with_it);
 
             if (!outputOption(LowLatencyMode::Reflex).disabled)
-                autoTooltip += "\nReflex can do the sleeping instead, XeFG keeps an XeLL context of its own.";
+                autoTooltip += LOC(UI_nReflex_can_do_the_sleeping_instead_XeFG_keeps_an_XeLL_conte);
             else if (!outputOption(LowLatencyMode::AntiLag2).disabled)
-                autoTooltip += "\nAntiLag 2 can do the sleeping instead, XeFG keeps an XeLL context of its own.";
+                autoTooltip += LOC(UI_nAntiLag_2_can_do_the_sleeping_instead_XeFG_keeps_an_XeLL_co);
 
             if (!outputOption(LowLatencyMode::LatencyFlex2).disabled)
-                autoTooltip += "\nLatencyFleX 2 can do the sleeping instead, XeFG keeps an XeLL context of its own.";
+                autoTooltip += LOC(UI_nLatencyFleX_2_can_do_the_sleeping_instead_XeFG_keeps_an_XeL);
         }
 
         // Frame generation decides the output it works with
@@ -9688,7 +9679,7 @@ void MenuCommon::RenderPresentModeSettings(RenderMenuContext& ctx)
     const float comboWidth = ImGui::CalcItemWidth();
     auto comboDrawList = ImGui::GetWindowDrawList(); // The popup's is the current one while the combo is open
 
-    const bool comboOpen = ImGui::BeginCombo("Present Mode", preview);
+    const bool comboOpen = ImGui::BeginCombo(LOC(UI_Present_Mode), preview);
 
     // Dimmed tag in the combo itself, left of its arrow
     if (copyStatus.has_value())
