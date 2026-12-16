@@ -4642,10 +4642,7 @@ static void RenderFGStatus(State& state, Config* config)
 
     if (!gameSends)
     {
-        const char* name = dlssgInput ? "DLSS" : "FSR";
-        ImGui::Text("Please select %s Frame Generation in the game options\n"
-                    "You might need to select %s first",
-                    name, name);
+        ImGui::TextUnformatted(dlssgInput ? LOC(Please_select_DLSS) : LOC(Please_select_FSR));
     }
 }
 
