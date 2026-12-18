@@ -4,6 +4,8 @@
 #include <State.h>
 #include <hooks/Reflex_Hooks.h>
 #include <hooks/Vulkan_Hooks.h>
+#include <hooks/FG_Hooks.h>
+#include <framegen/nvngx/Nvngx_FG.h>
 
 #include <magic_enum.hpp>
 
@@ -55,6 +57,12 @@ DLSSG_Vk::DLSSG_Vk() : IFGFeature_Vk(), DLSSG_Common(), IFGFeature()
 
 DLSSG_Vk::~DLSSG_Vk() { Shutdown(); }
 
+bool DLSSG_Vk::InitStreamline()
+{
+    FGHooks::ReleaseKeptFGSwapchain();
+    return StreamlineProxy::InitWithVulkan();
+}
+
 // Graphics families with more queues than the game takes
 static bool HasFreeGraphicsQueue(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo& createInfo)
 {
@@ -85,6 +93,10 @@ static bool HasFreeGraphicsQueue(VkPhysicalDevice physicalDevice, const VkDevice
 
 void DLSSG_Vk::PrepareDevice(VkPhysicalDevice physicalDevice, VkDeviceCreateInfo& createInfo)
 {
+    // It's shut down with the previous device
+    if (!InitStreamline())
+        LOG_ERROR("Can't init Streamline for the new device, DLSSG won't be available");
+
     // Some drivers have a single graphics queue, which the game takes. A compute queue that can present stands in for
     // it, FFX presents its generated frames from one too.
     if (!HasFreeGraphicsQueue(physicalDevice, createInfo))
@@ -98,6 +110,23 @@ void DLSSG_Vk::PrepareDevice(VkPhysicalDevice physicalDevice, VkDeviceCreateInfo
     IFGFeature_Vk::PrepareDevice(physicalDevice, createInfo);
     AddExtensions(physicalDevice, createInfo);
     EnableFeatures(physicalDevice, createInfo);
+}
+
+void DLSSG_Vk::OnDeviceDestroyed()
+{
+    Disable();
+
+    if (_slDevice == _device)
+    {
+        StreamlineProxy::Release();
+
+        _sl = {};
+        _slDevice = VK_NULL_HANDLE;
+        _slSwapchains.clear();
+        _frameToken = nullptr;
+    }
+
+    IFGFeature_Vk::OnDeviceDestroyed();
 }
 
 void DLSSG_Vk::AddExtensions(VkPhysicalDevice physicalDevice, VkDeviceCreateInfo& createInfo)
@@ -193,7 +222,7 @@ void DLSSG_Vk::EnableFeatures(VkPhysicalDevice physicalDevice, VkDeviceCreateInf
 
 bool DLSSG_Vk::SetupStreamline(VkDevice device)
 {
-    // Streamline takes one device for the process' lifetime, the last created one has the queues reserved
+    // Streamline takes one device until it's shut down, the last created one has the queues reserved
     if (_slDevice != VK_NULL_HANDLE || device != _device)
         return device == _slDevice;
 
@@ -418,6 +447,9 @@ void DLSSG_Vk::EvaluateState(FG_Constants& fgConstants)
     {
         state.fgChanged = false;
         UpdateTarget();
+
+        // Any other restart starts the fallback over
+        _countRestart = _countRestart == CountRestart::Requested ? CountRestart::Done : CountRestart::None;
     }
 
     state.scChanged = false;
@@ -457,7 +489,39 @@ bool DLSSG_Vk::Dispatch()
         return false;
     }
 
-    SetOptions(false);
+    // Refused options leave the previous ones in place, the frame still goes out with the count it had. Only the menu's
+    // live count changes (custom providers) get the fallback, the game's own count isn't ours to restart for or revert.
+    // A count lowered by a provider switch isn't the menu's either, reverting to the applied count would go over the
+    // limit.
+    auto& state = State::Instance();
+    FollowProvider();
+    const int appliedCount = _framesToInterpolate;
+    const int targetCount = TargetCount();
+    const bool countChange = appliedCount > 0 && targetCount != appliedCount &&
+                             appliedCount <= _maxInterpolationCount &&
+                             state.activeFgNvngx == FGNvngxReplacement::Custom && !Nvngx_FG::SwitchPending() &&
+                             !Config::Instance()->FGFollowsGame();
+
+    // Another fgChanged consumer can have restarted FG before EvaluateState saw the request
+    if (_countRestart == CountRestart::Requested && !state.fgChanged)
+        _countRestart = CountRestart::Done;
+
+    if (SetOptions(false))
+    {
+        _countRestart = CountRestart::None;
+    }
+    else if (countChange && _countRestart == CountRestart::None)
+    {
+        LOG_WARN("Interpolation count {} refused, restarting FG", targetCount);
+        _countRestart = CountRestart::Requested;
+        state.fgChanged = true;
+    }
+    else if (countChange && _countRestart == CountRestart::Done)
+    {
+        LOG_WARN("Interpolation count {} refused after a restart, back to {}", targetCount, appliedCount);
+        Config::Instance()->FGDLSSGInterpolationCount = appliedCount;
+        _countRestart = CountRestart::None;
+    }
 
     if (!SetConstants(fIndex, (uint32_t) willDispatchFrame, velocity->width, velocity->height))
         return false;
@@ -512,10 +576,17 @@ bool DLSSG_Vk::TagResources(int fIndex)
             PauseAfterError();
             return false;
         }
+
+        // A provider switch in the evaluate can need them in another layout, it puts them back in this one
+        if (type != FG_ResourceType::UIColor)
+            Nvngx_FG::vkInputTagged(resource->image, resource->layout);
     }
 
     return true;
 }
+
+// Streamline's feature can still run on the previous provider while a switch is pending
+VkImageLayout DLSSG_Vk::InputCopyLayout() const { return Nvngx_FG::vkHandlesInputLayout(); }
 
 void DLSSG_Vk::DestroyFGContext() { Disable(); }
 

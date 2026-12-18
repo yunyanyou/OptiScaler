@@ -226,7 +226,7 @@ enum class ForceReflex : uint32_t
     Count
 };
 
-enum class LFXMode : uint32_t
+enum class LFX1Mode : uint32_t
 {
     Conservative,
     Aggressive,
@@ -250,35 +250,111 @@ enum class LowLatencyMode : uint32_t
 {
     None,
     Auto,
-    LatencyFlex,
+    LatencyFlex1, // The original LatencyFleX
     AntiLag2,
     XeLL,
     AntiLagVk,
     Reflex,
     FpsLimiter,
+    LatencyFlex2, // OptiScaler's LatencyFleX 2, D3D12, D3D11 on DXVK and Vulkan
     _
 };
 
+// What fills the parts of the screen that nothing else covers, the values are the shaders' EdgeMode
 enum class ReprojectionFill : uint32_t
 {
-    StrechEdge,
-    Dithering,
-    Noise,
-    Debug,
-    SoftEdge,
+    Debug = 0,
+    StrechEdge = 1,
+    Image = 2, // the image as it was rendered, not moved
+    SoftEdge = 4,
 };
 
 template <> struct EnumConfig<ReprojectionFill>
 {
-    static constexpr auto default_value = ReprojectionFill::Dithering;
+    static constexpr auto default_value = ReprojectionFill::Image;
 
     static constexpr std::pair<ReprojectionFill, std::string_view> mapping[] = {
         { ReprojectionFill::StrechEdge, "strech" },
-        { ReprojectionFill::Dithering, "dithering" },
-        { ReprojectionFill::Noise, "noise" },
+        { ReprojectionFill::Image, "image" },
         { ReprojectionFill::Debug, "debug" },
         { ReprojectionFill::SoftEdge, "soft" }
     };
+};
+
+// How the moved image, the frame generation and cache fills and the edge fill meet, the values are the shaders'
+// EdgeBlend
+enum class ReprojectionBlend : uint32_t
+{
+    None,
+    Dithering,
+    Noise,
+    Crossfade,
+};
+
+template <> struct EnumConfig<ReprojectionBlend>
+{
+    static constexpr auto default_value = ReprojectionBlend::Dithering;
+
+    static constexpr std::pair<ReprojectionBlend, std::string_view> mapping[] = {
+        { ReprojectionBlend::None, "none" },
+        { ReprojectionBlend::Dithering, "dithering" },
+        { ReprojectionBlend::Noise, "noise" },
+        { ReprojectionBlend::Crossfade, "crossfade" }
+    };
+};
+
+// What the presented frame gets warped to
+enum class ReprojectionSource : uint32_t
+{
+    Auto,   // Mouse, Camera while 3rd person is detected
+    Mouse,  // rotation from the mouse movement
+    Camera, // the newest camera the game has given
+};
+
+template <> struct EnumConfig<ReprojectionSource>
+{
+    static constexpr auto default_value = ReprojectionSource::Auto;
+
+    static constexpr std::pair<ReprojectionSource, std::string_view> mapping[] = {
+        { ReprojectionSource::Auto, "auto" },
+        { ReprojectionSource::Mouse, "mouse" },
+        { ReprojectionSource::Camera, "camera" }
+    };
+};
+
+// How much of the camera movement the warp to a newer game camera follows
+enum class ReprojectionCameraTranslation : uint32_t
+{
+    Full,
+    OrbitOnly, // only the movement that comes from the rotation around the orbit pivot
+    None,
+};
+
+template <> struct EnumConfig<ReprojectionCameraTranslation>
+{
+    static constexpr auto default_value = ReprojectionCameraTranslation::Full;
+
+    static constexpr std::pair<ReprojectionCameraTranslation, std::string_view> mapping[] = {
+        { ReprojectionCameraTranslation::Full, "full" },
+        { ReprojectionCameraTranslation::OrbitOnly, "orbit" },
+        { ReprojectionCameraTranslation::None, "none" }
+    };
+};
+
+enum class MenuTheme : uint32_t
+{
+    Dark,
+    Light,
+    Modern, // Comes with its own colors, font and sizes
+};
+
+template <> struct EnumConfig<MenuTheme>
+{
+    static constexpr auto default_value = MenuTheme::Dark;
+
+    static constexpr std::pair<MenuTheme, std::string_view> mapping[] = { { MenuTheme::Dark, "dark" },
+                                                                          { MenuTheme::Light, "light" },
+                                                                          { MenuTheme::Modern, "modern" } };
 };
 
 class Config
@@ -298,6 +374,7 @@ class Config
 
     // Logging
     CustomOptional<bool> LogToFile { false };
+    CustomOptional<bool> LogD3D12Dred { false };
     CustomOptional<bool> LogToConsole { false };
     CustomOptional<bool> LogToDebug { false };
     CustomOptional<bool> LogToNGX { false };
@@ -356,7 +433,6 @@ class Config
     CustomOptional<std::wstring, NoDefault> NvngxPath;
     CustomOptional<std::wstring, NoDefault> NVNGX_DLSS_Library;
     CustomOptional<std::wstring, NoDefault> DLSSFeaturePath;
-    CustomOptional<std::wstring, NoDefault> NvapiDllPath;
 
     // Sharpness
     CustomOptional<SharpenShader> SharpnessShader { SharpenShader::RCAS };
@@ -379,8 +455,8 @@ class Config
     CustomOptional<int> BabaNeuralDebugView { 0 };         // 0 = normal, 1 = sharpening map, 2 = residual map
 
     // OptiSharpen
-    // 0 / 1 = Natural / Crisp D10, 2 / 3 the same in fp16 packed (own pipeline)
-    CustomOptional<int> OptiSharpenModel { 3 };
+    // 0 = Natural D10, 1 = B50-E1, 2 = Crisp D10 p50, 3 = GT-16-Rich (fp32 on Dx11, fp16 packed on Dx12 / Vulkan)
+    CustomOptional<int> OptiSharpenModel { 0 };
     CustomOptional<int> OptiSharpenDebugView { 0 }; // 0 = normal, 1 = sharpening map, 2 = change magnitude
 
     // MAS
@@ -419,6 +495,8 @@ class Config
     CustomOptional<bool> FpsOverlayShowRatio { false };
     CustomOptional<bool> FpsOverlayCompactLabels { false };
     CustomOptional<bool> FpsOverlayHideAverages { false };
+    CustomOptional<bool> FpsOverlayHideApi { false };
+    CustomOptional<bool> FpsOverlayHideUpscaler { false };
     // Rows of the Custom overlay type in their order, comma separated keys, hidden ones start with -.
     // No value means the default overlay type's rows
     CustomOptional<std::string, NoDefault> FpsOverlayRows;
@@ -454,7 +532,7 @@ class Config
     CustomOptional<float> FontSize { 14.0f };
     CustomOptional<std::wstring, NoDefault> TTFFontPath;
     CustomOptional<int> FGShortcutKey { VK_END };
-    CustomOptional<bool> LightTheme { false };
+    CustomOptional<MenuTheme> Theme { MenuTheme::Dark };
     CustomOptional<bool> OverlaysUseTheme { false };
     CustomOptional<float> MenuAccentColorR { 0.00f };
     CustomOptional<float> MenuAccentColorG { 0.40f };
@@ -516,7 +594,6 @@ class Config
     CustomOptional<bool> MipmapBiasOverrideAll { false };
 
     CustomOptional<int, NoDefault> AnisotropyOverride; // disabled by default
-    CustomOptional<bool> OverrideShaderSampler { true };
     CustomOptional<bool> AnisotropyModifyComp { true };
     CustomOptional<bool> AnisotropyModifyMinMax { true };
     CustomOptional<bool> AnisotropySkipPointFilter { true };
@@ -623,8 +700,7 @@ class Config
     CustomOptional<bool, SoftDefault> DxgiSpoofing { true };
     CustomOptional<bool> DxgiFactoryWrapping { false };
     CustomOptional<bool, SoftDefault> StreamlineSpoofing { true };
-    CustomOptional<std::string, NoDefault> DxgiBlacklist; // disabled by default
-    CustomOptional<int, NoDefault> DxgiVRAM;              // disabled by default
+    CustomOptional<int, NoDefault> DxgiVRAM; // disabled by default
     CustomOptional<bool, SoftDefault> VulkanSpoofing { false };
     CustomOptional<bool, SoftDefault> VulkanExtensionSpoofing { false };
     CustomOptional<int, NoDefault> VulkanVRAM; // disabled by default
@@ -644,7 +720,6 @@ class Config
     CustomOptional<std::wstring, NoDefault> PluginPath;
     CustomOptional<bool> LoadSpecialK { false };
     CustomOptional<bool> LoadReShade { false };
-    CustomOptional<bool> LoadCustomAmdxc64OnRdna2 { false };
     CustomOptional<bool> LoadAsiPlugins { false };
     CustomOptional<int> LateAsiPluginsDelay { 30 };
 
@@ -674,8 +749,6 @@ class Config
     // Unset (auto) follows the game's DLSSG state when FG Input is DLSSG, use IsFGEnabled() to read
     CustomOptional<bool, SoftDefault> FGEnabled { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
-    CustomOptional<bool> FGMakeMVCopy { true };
-    CustomOptional<bool> FGMakeDepthCopy { true };
     CustomOptional<bool> FGResourceFlip { false };
     CustomOptional<bool> FGResourceFlipOffset { false };
     CustomOptional<bool> FGHudlessFlip { false };
@@ -764,8 +837,10 @@ class Config
 
     // Flip Meter
     CustomOptional<int> FGFlipMeterInterpolationCount { 1 };
+    CustomOptional<float> FGFlipMeterTargetFps { 0.0f }; // Constant frame rate output, 0 = off
     // Reprojection
-    CustomOptional<ReprojectionFill> ReprojectionFillMode { ReprojectionFill::Dithering };
+    CustomOptional<ReprojectionFill> ReprojectionFillMode { ReprojectionFill::Image };
+    CustomOptional<ReprojectionBlend> ReprojectionEdgeBlend { ReprojectionBlend::Dithering };
     CustomOptional<float> ReprojectionDepthCutoff { 0.1f };
     CustomOptional<uint32_t> ReprojectionCutoffExpand { 1 };
     CustomOptional<bool> ReprojectionLateLatch { true };
@@ -773,6 +848,16 @@ class Config
     CustomOptional<bool> ReprojectionParallaxAuto { true };   // estimated from the motion vectors
     CustomOptional<float> ReprojectionParallaxScale { 0.0f }; // when not auto, 0 = rotation only
     CustomOptional<bool> ReprojectionThirdPersonDetection { true };
+    CustomOptional<ReprojectionSource> ReprojectionSourceMode { ReprojectionSource::Auto };
+    CustomOptional<ReprojectionCameraTranslation> ReprojectionTranslationMode { ReprojectionCameraTranslation::Full };
+    // Unreal Engine's game thread camera read from memory as the newest camera, auto = in Unreal Engine games
+    CustomOptional<bool, NoDefault> ReprojectionUeGameThreadCamera;
+    // A game's simulation camera searched for in its memory by value, auto = when the warp follows the game camera, no
+    // other source gives it and the render-time camera comes too late
+    CustomOptional<bool, NoDefault> ReprojectionCameraScan;
+    // Longest wait in the present for a game thread camera newer than the rendered one, ms. auto = a share of the
+    // interval between the game thread's cameras (at most 6 ms), 0 = no waiting
+    CustomOptional<float, NoDefault> ReprojectionCameraWaitMs;
 
     // As per
     // https://github.com/artur-graniszewski/dlss-enabler-main/blob/a92464d468eb0d91ae17befa66c6bf6229f20b9f/Utils/DlssgProxy.cpp#L1033
@@ -781,9 +866,7 @@ class Config
 
     // fakenvapi
     CustomOptional<bool, SoftDefault> UseFakenvapi { true };
-    CustomOptional<bool> ForceXeLL { false };
-    CustomOptional<bool> FN_ForceLatencyFlex { false };
-    CustomOptional<LFXMode> FN_LatencyFlexMode { LFXMode::Conservative };
+    CustomOptional<LFX1Mode> FN_LatencyFlex1Mode { LFX1Mode::Conservative };
     CustomOptional<ForceReflex> FN_ForceReflex { ForceReflex::InGame };
     CustomOptional<LowLatencyInput> LowLatencyInput { LowLatencyInput::Auto };
     CustomOptional<LowLatencyMode> LowLatencyOutput { LowLatencyMode::Auto };
@@ -816,6 +899,7 @@ class Config
     CustomOptional<bool, NoDefault> ForceVsync;
     CustomOptional<UINT> VsyncInterval { 0 };
     CustomOptional<int, NoDefault> VulkanPresentMode; // VkPresentModeKHR
+    CustomOptional<bool> VsyncThroughVulkan { true }; // D3D games on dxvk/vkd3d-proton
 
     // Old configs for compat reasons
     CustomOptional<bool, NoDefault> _DONTUSE_Fsr4ForceEnableInt8;

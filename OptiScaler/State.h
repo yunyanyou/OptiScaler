@@ -9,6 +9,7 @@
 #include <inputs/FG/Streamline_Inputs_Sl1_Dx12.h>
 
 #include <menu/PresentRateMeter.h>
+#include <atomic>
 #include <chrono>
 #include <set>
 #include <deque>
@@ -41,8 +42,6 @@ enum class FGInput : uint32_t
     FSRFG,
     FSRFG30,
     XeFG,
-
-    ForceXeLL, // Do not expose this option
 };
 
 template <> struct EnumConfig<FGInput>
@@ -50,9 +49,9 @@ template <> struct EnumConfig<FGInput>
     static constexpr auto default_value = FGInput::NoFG;
 
     static constexpr std::pair<FGInput, std::string_view> mapping[] = {
-        { FGInput::NoFG, "NoFG" },       { FGInput::Upscaler, "Upscaler" },   { FGInput::DLSSG, "DLSSG" },
-        { FGInput::NvngxFG, "NvngxFG" }, { FGInput::FSRFG, "FSRFG" },         { FGInput::FSRFG30, "FSRFG30" },
-        { FGInput::XeFG, "XeFG" },       { FGInput::ForceXeLL, "ForceXeLL" },
+        { FGInput::NoFG, "NoFG" },       { FGInput::Upscaler, "Upscaler" }, { FGInput::DLSSG, "DLSSG" },
+        { FGInput::NvngxFG, "NvngxFG" }, { FGInput::FSRFG, "FSRFG" },       { FGInput::FSRFG30, "FSRFG30" },
+        { FGInput::XeFG, "XeFG" },
     };
 };
 
@@ -86,7 +85,6 @@ enum class FGNvngxReplacement : uint32_t
     Nukems,
     Arturs,
     FFX,
-    Combo,
     Custom, // State::fgNvngxCustom folder in custom
 };
 
@@ -96,9 +94,13 @@ template <> struct EnumConfig<FGNvngxReplacement>
     static constexpr auto default_value = FGNvngxReplacement::Custom;
 
     static constexpr std::pair<FGNvngxReplacement, std::string_view> mapping[] = {
-        { FGNvngxReplacement::None, "None" },     { FGNvngxReplacement::Nukems, "Nukems" },
-        { FGNvngxReplacement::Arturs, "Arturs" }, { FGNvngxReplacement::FFX, "FFX" },
-        { FGNvngxReplacement::Combo, "Combo" },
+        { FGNvngxReplacement::None, "None" },
+        { FGNvngxReplacement::Nukems, "Nukems" },
+        { FGNvngxReplacement::Arturs, "Arturs" },
+        { FGNvngxReplacement::FFX, "FFX" },
+
+        // FFX + Enabler in older configs, only read: EnumToCode returns the first match, so "Arturs" is what gets saved
+        { FGNvngxReplacement::Arturs, "Combo" },
     };
 };
 
@@ -182,10 +184,14 @@ typedef struct CapturedHudlessInfo
 class State
 {
   public:
+    // DllMain initializes State before installing hooks. Once initialized, the fast path must not touch the MSVC
+    // magic-static TLS guard: some loader threads do not have a static TLS array.
     static State& Instance()
     {
-        static State instance;
-        return instance;
+        auto* instance = _instance.load(std::memory_order_acquire);
+        if (instance == nullptr)
+            return InitializeInstance();
+        return *instance;
     }
 
     std::string gameExe;
@@ -228,6 +234,8 @@ class State
     FGOutput activeFgOutput = FGOutput::NoFG;
     FGNvngxReplacement activeFgNvngx = FGNvngxReplacement::None;
     std::string fgNvngxCustom;
+    // The custom FG Nvngx provider the session started with, a live switch doesn't change it: with Nvngx_FG managed
+    // the one in use is Nvngx_FG::ActiveCustomName()
     std::string activeFgNvngxCustom;
     // Config::FSRFGProvider FSR FG was started with, applied after a restart
     std::string activeFsrFgProvider;
@@ -273,6 +281,7 @@ class State
     HMODULE optiSlDLSSG = nullptr;
     HMODULE optiSlReflex = nullptr;
     HMODULE optiSlPCL = nullptr;
+    HMODULE optiSlLowLatencyVk = nullptr; // NvLowLatencyVk.dll, its Reflex calls on Vulkan go through it
     HMODULE optiDLSSG = nullptr;
 
     // One of the modules of OptiScaler's own Streamline (DLSSG output)
@@ -280,7 +289,7 @@ class State
     {
         return module != nullptr && optiSlInterposer != nullptr &&
                (module == optiSlInterposer || module == optiSlCommon || module == optiSlDLSSG ||
-                module == optiSlReflex || module == optiSlPCL || module == optiDLSSG);
+                module == optiSlReflex || module == optiSlPCL || module == optiSlLowLatencyVk || module == optiDLSSG);
     }
 
     // NGX OTA
@@ -333,6 +342,9 @@ class State
     uint32_t vkPresentModeMask = 0;
     int vkGamePresentMode = -1;
     bool vkPresentModeChanged = false;
+
+    // The D3D game runs on dxvk/vkd3d-proton, its frames are presented through a Vulkan swapchain
+    bool dxgiOnVulkan = false;
 
     // XeFG Dynamic MFG with "Use target as cap": its target while it runs (0 = no cap), the FPS limit when lower
     float xefgDynamicCapFps = 0.0f;
@@ -477,7 +489,7 @@ class State
     bool menuTargetSrgb = false;
 
     std::optional<ApiUpscalerInput> setInputApiName;
-    ApiUpscalerInput currentInputApiName;
+    ApiUpscalerInput currentInputApiName = ApiUpscalerInput::None;
 
     bool isShuttingDown = false;
     std::set<PVOID> modulesToFree;
@@ -505,10 +517,10 @@ class State
     VkDevice currentVkDevice = nullptr;
     DXGI_SWAP_CHAIN_DESC currentSwapchainDesc {};
 
-    // The FG output of whichever API the game uses
+    // The FG output of whichever API the game uses, the DX12 one stays after a game switched to Vulkan
     IFGFeature* CurrentFG() const
     {
-        if (currentFG != nullptr)
+        if (currentFG != nullptr && (currentVkFG == nullptr || !currentVkFG->HasSwapchain()))
             return currentFG;
 
         return currentVkFG;
@@ -532,20 +544,15 @@ class State
     /// <param name="dllName">Lower case dll name without `.dll` at the end. Leave blank for skipping all dll's</param>
     static void DisableChecks(UINT owner, std::string dllName = "")
     {
-        // if (_skipOwner == 0 || _skipOwner < owner)
-        //{
         _skipOwner = owner;
         _skipChecks = true;
         _skipDllName[_skipOwner] = dllName;
-        //}
     };
 
     static void EnableChecks(UINT owner)
     {
         _skipDllName.erase(_skipOwner);
 
-        // if (_skipOwner == owner)
-        //{
         if (_skipDllName.size() > 0)
         {
             // loop in reverse to get the last added owner
@@ -557,7 +564,6 @@ class State
         }
 
         _skipChecks = (_skipOwner != 0);
-        //}
     };
 
     static void DisableServeOriginal(UINT owner)
@@ -674,6 +680,20 @@ class State
 
     inline static bool _serveOriginal = false;
     inline static UINT _serveOwner = 0;
+
+    // Publish only after construction completes. Keep the original static object's CRT-managed lifetime, including
+    // destruction on DLL unload.
+    inline static constinit std::atomic<State*> _instance { nullptr };
+    static_assert(std::atomic<State*>::is_always_lock_free);
+
+    // Retain lazy initialization for pre-DllMain callers, but keep the TLS guard out of Instance() even when building
+    // with link-time optimization.
+    static __declspec(noinline) State& InitializeInstance()
+    {
+        static State instance;
+        _instance.store(&instance, std::memory_order_release);
+        return instance;
+    }
 
     State() = default;
 };

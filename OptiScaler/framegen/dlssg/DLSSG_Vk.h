@@ -23,7 +23,7 @@ class DLSSG_Vk : public virtual IFGFeature_Vk, public DLSSG_Common
         PFN_vkSetHdrMetadataEXT setHdrMetadata = nullptr;
     } _sl;
 
-    // Streamline is set up on the first device that creates a swapchain
+    // Streamline is set up on the first device that creates a swapchain, until that device is destroyed
     VkDevice _slDevice = VK_NULL_HANDLE;
     std::unordered_set<VkSwapchainKHR> _slSwapchains;
 
@@ -40,6 +40,16 @@ class DLSSG_Vk : public virtual IFGFeature_Vk, public DLSSG_Common
     void AddExtensions(VkPhysicalDevice physicalDevice, VkDeviceCreateInfo& createInfo);
     void EnableFeatures(VkPhysicalDevice physicalDevice, VkDeviceCreateInfo& createInfo);
 
+    // The menu changes the count without an FG restart, one that Streamline refuses gets one restart and is
+    // dropped when that doesn't help either
+    enum class CountRestart
+    {
+        None,
+        Requested,
+        Done
+    };
+    CountRestart _countRestart = CountRestart::None;
+
     bool Dispatch();
     bool TagResources(int fIndex);
 
@@ -52,9 +62,13 @@ class DLSSG_Vk : public virtual IFGFeature_Vk, public DLSSG_Common
 
     // IFGFeature_Vk
     void PrepareDevice(VkPhysicalDevice physicalDevice, VkDeviceCreateInfo& createInfo) override final;
+    void OnDeviceDestroyed() override final;
 
     // Streamline's sl.reflex sets the sleep mode on it
     bool HasDriverSwapchain() const override final { return true; }
+
+    // Streamline hands the tagged copies to the DLSSG replacement as they are, without a barrier
+    VkImageLayout InputCopyLayout() const override final;
 
     bool CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* pCreateInfo,
                          const VkAllocationCallbacks* pAllocator, VkSwapchainKHR* pSwapchain) override final;
@@ -68,6 +82,9 @@ class DLSSG_Vk : public virtual IFGFeature_Vk, public DLSSG_Common
     void SetHdrMetadata(VkDevice device, VkSwapchainKHR swapchain, const VkHdrMetadataEXT* pMetadata) override final;
 
     void EvaluateState(FG_Constants& fgConstants) override final;
+
+    // Also takes Streamline over from the DX12 output of a game that switched to Vulkan
+    static bool InitStreamline();
 
     // Streamline has to be initialized before, it tells what the device needs
     DLSSG_Vk();

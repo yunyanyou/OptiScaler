@@ -6,6 +6,7 @@
 #include <proxies/KernelBase_Proxy.h>
 #include <proxies/Ntdll_Proxy.h>
 #include <low_latency/input/input_antilag2.h>
+#include <mutex>
 #include <misc/IdentifyGpu.h>
 
 #pragma endregion
@@ -82,13 +83,18 @@ struct AmdExtD3DFactory : public IAmdExtD3DFactory
     {
         if (riid == __uuidof(IAmdExtD3DShaderIntrinsics))
         {
+            // The driver makes a new object for each request, the caller owns it and releases it
+            if (!linux && real != nullptr && SUCCEEDED(real->CreateInterface(pOuter, riid, ppvObject)) &&
+                *ppvObject != nullptr)
+            {
+                LOG_INFO("IAmdExtD3DShaderIntrinsics queried, returning the one from the driver");
+                return S_OK;
+            }
+
             if (Amdxc64Hooks::amdExtD3DShaderIntrinsics == nullptr)
                 Amdxc64Hooks::amdExtD3DShaderIntrinsics = new AmdExtD3DShaderIntrinsics();
 
             *ppvObject = Amdxc64Hooks::amdExtD3DShaderIntrinsics;
-
-            if (real != nullptr)
-                real->CreateInterface(pOuter, riid, (void**) &Amdxc64Hooks::o_amdExtD3DShaderIntrinsics);
 
             LOG_INFO("Custom IAmdExtD3DShaderIntrinsics queried, returning custom AmdExtD3DShaderIntrinsics");
 
@@ -162,13 +168,8 @@ void Amdxc64Hooks::Init()
 
     moduleAmdxc64 = KernelBaseProxy::GetModuleHandleW_()(L"amdxc64.dll");
 
-    // When LoadCustomAmdxc64OnRdna2 is set, don't blindly load any amdxc64.dll
-    // Wait for it to be loaded by d3d12 and at that point we know what GPU is RDNA 2
-    if (moduleAmdxc64 == nullptr && !Config::Instance()->Fsr4DoNotLoadAmdxc64.value_or_default() &&
-        !Config::Instance()->LoadCustomAmdxc64OnRdna2.value_or_default())
-    {
+    if (moduleAmdxc64 == nullptr && !Config::Instance()->Fsr4DoNotLoadAmdxc64.value_or_default())
         moduleAmdxc64 = NtdllProxy::LoadLibraryExW_Ldr(L"amdxc64.dll", NULL, 0);
-    }
 
     if (moduleAmdxc64 != nullptr)
     {
@@ -307,6 +308,9 @@ HRESULT STDMETHODCALLTYPE Amdxc64Hooks::hkAmdExtD3DCreateInterface(IUnknown* pOu
 
 void Amdxc64Hooks::HookFactory(IAmdExtD3DFactory* factory)
 {
+    static std::mutex installMutex;
+    std::scoped_lock lock(installMutex);
+
     if (o_FactoryCreateInterface != nullptr)
         return;
 
@@ -328,6 +332,9 @@ void Amdxc64Hooks::HookFactory(IAmdExtD3DFactory* factory)
 
 void Amdxc64Hooks::HookFlipMeter(IAmdExtFlipMeter* flipMeter)
 {
+    static std::mutex installMutex;
+    std::scoped_lock lock(installMutex);
+
     if (o_FlipMeterSetConfig != nullptr)
         return;
 
