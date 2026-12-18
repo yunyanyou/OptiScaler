@@ -166,7 +166,12 @@ static HRESULT hkD3D11On12CreateDevice(IUnknown* pDevice, UINT Flags, const D3D_
     Flags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
 
-    bool rtss = false;
+    const HMODULE rtssModule = GetModuleHandleW(L"RTSSHooks64.dll");
+    const bool isRtssCall =
+        rtssModule != nullptr &&
+        (Util::GetCallerModule(_ReturnAddress()) == rtssModule || pDevice == State::Instance().currentD3D12Device);
+
+    bool rtss = isRtssCall;
 
     std::vector<IUnknown*> copyCommandQueues;
 
@@ -181,16 +186,13 @@ static HRESULT hkD3D11On12CreateDevice(IUnknown* pDevice, UINT Flags, const D3D_
     // Assuming RTSS is creating a D3D11on12 device, not sure why but sometimes RTSS tries to create
     // it's D3D11on12 device with old CommandQueue which results crash
     // I am changing it's CommandQueue with current swapchain's command queue
-    if (!interopWithoutFgPresentQueue && State::Instance().currentCommandQueue != nullptr && !copyCommandQueues.empty() &&
-        copyCommandQueues[0] != State::Instance().currentCommandQueue &&
-        GetModuleHandle(L"RTSSHooks64.dll") != nullptr && pDevice == State::Instance().currentD3D12Device)
+    if (!interopWithoutFgPresentQueue && isRtssCall && State::Instance().currentCommandQueue != nullptr &&
+        !copyCommandQueues.empty() && copyCommandQueues[0] != State::Instance().currentCommandQueue)
     {
         LOG_INFO("Replaced RTSS CommandQueue with correct one {0:X} -> {1:X}", (UINT64) *ppCommandQueues,
                  (UINT64) State::Instance().currentCommandQueue);
 
         copyCommandQueues[0] = State::Instance().currentCommandQueue;
-
-        rtss = true;
     }
 
     HRESULT result = E_FAIL;
@@ -208,7 +210,7 @@ static HRESULT hkD3D11On12CreateDevice(IUnknown* pDevice, UINT Flags, const D3D_
         HookToDeviceLocal(*ppDevice);
     }
 
-    if (result == S_OK && ppDevice != nullptr && *ppDevice != nullptr)
+    if (result == S_OK && ppDevice != nullptr && *ppDevice != nullptr && !rtss)
     {
         State::Instance().AddD3D11Device(*ppDevice);
         HookD3D11DeviceRelease(*ppDevice);

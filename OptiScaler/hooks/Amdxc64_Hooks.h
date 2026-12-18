@@ -1,6 +1,8 @@
 #pragma once
 
 #include "AmdExtFlipMeter.h"
+#include <atomic>
+#include <dxgi1_6.h>
 
 // Forward declarations
 struct AmdExtFfxApi;
@@ -116,6 +118,9 @@ typedef HRESULT(STDMETHODCALLTYPE* PFN_AmdExtD3DFactory_CreateInterface)(IAmdExt
                                                                          REFIID riid, void** ppvObject);
 typedef HRESULT(STDMETHODCALLTYPE* PFN_AmdExtFlipMeter_Config)(IAmdExtFlipMeter* This, AmdExtFlipMeterConfig* config);
 typedef ULONG(STDMETHODCALLTYPE* PFN_AmdExtFlipMeter_Release)(IAmdExtFlipMeter* This);
+typedef HRESULT(STDMETHODCALLTYPE* PFN_FlipMeterSCPresent)(IDXGISwapChain* This, UINT SyncInterval, UINT Flags);
+typedef HRESULT(STDMETHODCALLTYPE* PFN_FlipMeterSCPresent1)(IDXGISwapChain1* This, UINT SyncInterval, UINT Flags,
+                                                            const DXGI_PRESENT_PARAMETERS* pPresentParameters);
 
 class Amdxc64Hooks
 {
@@ -149,13 +154,20 @@ class Amdxc64Hooks
     inline static std::recursive_mutex flipMeterMutex;
     // Not ref counted to not keep the swapchain alive, cleared on its final Release
     inline static IAmdExtFlipMeter* flipMeter = nullptr;
+    inline static std::atomic<IUnknown*> flipMeterSwapchain { nullptr };
     inline static std::optional<AmdExtFlipMeterConfig> flipMeterRequested {};
+    inline static PFN_FlipMeterSCPresent o_FlipMeterSCPresent = nullptr;
+    inline static PFN_FlipMeterSCPresent1 o_FlipMeterSCPresent1 = nullptr;
 
     static HRESULT SetFlipMeterConfig(IAmdExtFlipMeter* flipMeter, const AmdExtFlipMeterConfig& requested,
                                       AmdExtFlipMeterConfig* applied = nullptr);
     static ULONG STDMETHODCALLTYPE hkFlipMeterRelease(IAmdExtFlipMeter* This);
     static void HookFactory(IAmdExtD3DFactory* factory);
     static void HookFlipMeter(IAmdExtFlipMeter* flipMeter);
+    static void HookFlipMeterSwapchain(IDXGISwapChain* swapchain);
+    static HRESULT STDMETHODCALLTYPE hkFlipMeterSCPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags);
+    static HRESULT STDMETHODCALLTYPE hkFlipMeterSCPresent1(IDXGISwapChain1* This, UINT SyncInterval, UINT Flags,
+                                                           const DXGI_PRESENT_PARAMETERS* pPresentParameters);
     static HRESULT STDMETHODCALLTYPE hkFactoryCreateInterface(IAmdExtD3DFactory* This, IUnknown* pOuter, REFIID riid,
                                                               void** ppvObject);
     static HRESULT STDMETHODCALLTYPE hkFlipMeterSetConfig(IAmdExtFlipMeter* This, AmdExtFlipMeterConfig* config);

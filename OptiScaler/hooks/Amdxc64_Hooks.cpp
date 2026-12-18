@@ -6,6 +6,9 @@
 #include <proxies/KernelBase_Proxy.h>
 #include <proxies/Ntdll_Proxy.h>
 #include <low_latency/input/input_antilag2.h>
+#include <hooks/FG_Hooks.h>
+#include <menu/menu_common.h>
+#include <detours/detours.h>
 #include <mutex>
 #include <misc/IdentifyGpu.h>
 
@@ -392,6 +395,72 @@ void Amdxc64Hooks::ApplyFlipMeterOverride()
         SetFlipMeterConfig(flipMeter, flipMeterRequested.value());
 }
 
+void Amdxc64Hooks::HookFlipMeterSwapchain(IDXGISwapChain* swapchain)
+{
+    static std::mutex installMutex;
+    std::scoped_lock lock(installMutex);
+
+    if (swapchain == nullptr || o_FlipMeterSCPresent != nullptr)
+        return;
+
+    auto vtable = *(void***) swapchain;
+    o_FlipMeterSCPresent = (PFN_FlipMeterSCPresent) vtable[8];
+    o_FlipMeterSCPresent1 = (PFN_FlipMeterSCPresent1) vtable[22];
+
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+
+    if (o_FlipMeterSCPresent != nullptr)
+        DetourAttach(&(PVOID&) o_FlipMeterSCPresent, hkFlipMeterSCPresent);
+
+    if (o_FlipMeterSCPresent1 != nullptr)
+        DetourAttach(&(PVOID&) o_FlipMeterSCPresent1, hkFlipMeterSCPresent1);
+
+    auto detourResult = DetourTransactionCommit();
+    if (detourResult != NO_ERROR)
+    {
+        LOG_ERROR("Failed to hook flip meter swapchain Present: {:X}", detourResult);
+        o_FlipMeterSCPresent = nullptr;
+        o_FlipMeterSCPresent1 = nullptr;
+    }
+}
+
+static thread_local bool _inFlipMeterPresent = false;
+
+HRESULT STDMETHODCALLTYPE Amdxc64Hooks::hkFlipMeterSCPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
+{
+    if (!_inFlipMeterPresent && This != nullptr && This == flipMeterSwapchain.load(std::memory_order_acquire) &&
+        (Flags & DXGI_PRESENT_TEST) == 0 && State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 &&
+        !FGHooks::HasFGPresentQueue())
+    {
+        _inFlipMeterPresent = true;
+        MenuCommon::FGOutputPresent();
+        const HRESULT result = o_FlipMeterSCPresent(This, SyncInterval, Flags);
+        _inFlipMeterPresent = false;
+        return result;
+    }
+
+    return o_FlipMeterSCPresent(This, SyncInterval, Flags);
+}
+
+HRESULT STDMETHODCALLTYPE Amdxc64Hooks::hkFlipMeterSCPresent1(IDXGISwapChain1* This, UINT SyncInterval, UINT Flags,
+                                                              const DXGI_PRESENT_PARAMETERS* pPresentParameters)
+{
+    if (!_inFlipMeterPresent && This != nullptr &&
+        static_cast<IUnknown*>(This) == flipMeterSwapchain.load(std::memory_order_acquire) &&
+        (Flags & DXGI_PRESENT_TEST) == 0 && State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 &&
+        !FGHooks::HasFGPresentQueue())
+    {
+        _inFlipMeterPresent = true;
+        MenuCommon::FGOutputPresent();
+        const HRESULT result = o_FlipMeterSCPresent1(This, SyncInterval, Flags, pPresentParameters);
+        _inFlipMeterPresent = false;
+        return result;
+    }
+
+    return o_FlipMeterSCPresent1(This, SyncInterval, Flags, pPresentParameters);
+}
+
 ULONG STDMETHODCALLTYPE Amdxc64Hooks::hkFlipMeterRelease(IAmdExtFlipMeter* This)
 {
     std::scoped_lock lock(flipMeterMutex);
@@ -404,6 +473,8 @@ ULONG STDMETHODCALLTYPE Amdxc64Hooks::hkFlipMeterRelease(IAmdExtFlipMeter* This)
     {
         LOG_DEBUG("IAmdExtFlipMeter released");
         flipMeter = nullptr;
+        flipMeterSwapchain.store(nullptr, std::memory_order_release);
+        MenuCommon::FGOutputPresents(false);
         flipMeterRequested.reset();
         State::Instance().amdFlipMeterCreated = false;
         State::Instance().amdFlipMeterMode = 0;
@@ -426,8 +497,16 @@ HRESULT STDMETHODCALLTYPE Amdxc64Hooks::hkFactoryCreateInterface(IAmdExtD3DFacto
         {
             HookFlipMeter((IAmdExtFlipMeter*) *ppvObject);
 
+            IDXGISwapChain* sc = nullptr;
+            if (pOuter != nullptr && SUCCEEDED(pOuter->QueryInterface(IID_PPV_ARGS(&sc))) && sc != nullptr)
+            {
+                sc->Release();
+                HookFlipMeterSwapchain(sc);
+            }
+
             std::scoped_lock lock(flipMeterMutex);
             flipMeter = (IAmdExtFlipMeter*) *ppvObject;
+            flipMeterSwapchain.store(sc, std::memory_order_release);
             flipMeterRequested.reset();
             State::Instance().amdFlipMeterCreated = true;
         }

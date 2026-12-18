@@ -6,6 +6,7 @@
 
 #include <hooks/FG_Hooks.h>
 #include <hooks/DxgiFactory_Hooks.h>
+#include <menu/menu_common.h>
 #include <menu/menu_overlay_dx.h>
 #include <wrapped/wrapped_factory.h>
 
@@ -357,6 +358,7 @@ ULONG STDMETHODCALLTYPE Dx11wDx12SC::Release()
             State::Instance().currentD3D11Device = nullptr;
 
         State::Instance().swapchainInteropApi = SwapchainInteropApi::None;
+        MenuCommon::FGOutputPresents(false);
 
         // XeFG destroys its swapchain context only when no reference to its swapchain is left
         // (XEFG_SWAPCHAIN_RESULT_ERROR_POINTER_STILL_IN_USE otherwise), so the copies into its backbuffers
@@ -468,6 +470,13 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
     // When an FG plugin/runtime creates its swapchain outside our factory hooks, WrappedIDXGISwapChain4 never wraps it.
     const bool fgHookedPresenter = State::Instance().currentFGSwapchain == _fgSwapChain &&
                                    !FGHooks::IsDx12InteropPresentSC(_fgSwapChain) && FGHooks::HasFGPresentQueue();
+
+    // When the FG runtime presents directly without WrappedIDXGISwapChain4, measure output cadence from the
+    // driver flip-meter swapchain hook so the overlay shows output FPS rather than only 1x base FPS.
+    const bool fgActiveUnwrappedOutput =
+        !fgHookedPresenter && State::Instance().currentFGSwapchain == _fgSwapChain &&
+        !FGHooks::IsDx12InteropPresentSC(_fgSwapChain) && _fg != nullptr && _fg->IsActive() && !_fg->IsPaused();
+    MenuCommon::FGOutputPresents(fgActiveUnwrappedOutput);
 
     // The game-facing DX11 swapchain is never presented in this wrapper.
     // For a plain external DX12 presenter, draw Opti's overlay here.
