@@ -39,6 +39,7 @@
 #include <version_check.h>
 
 #include <imgui/imgui_internal.h>
+#include <imgui/imgui_modern_theme.h>
 #include <imgui/ImGuiNotify.hpp>
 #include <imgui/imgui_impl_win32.h>
 #include <imgui/imgui_impl_uwp.h>
@@ -48,6 +49,7 @@
 #include <sstream>
 
 #include <array>
+#include <bit>
 #include <numeric>
 #include <chrono>
 #include <memory>
@@ -72,7 +74,9 @@ enum class UiTargetMode
     for (auto& singleChangeBackend : State::Instance().changeBackend)                                                  \
         singleChangeBackend.second = true;
 
-static float fontSize = 14.0f; // just changing this doesn't make other elements scale ideally
+static float fontSize = 14.0f;        // just changing this doesn't make other elements scale ideally
+static bool modernTheme = false;      // Theme in use, follows the config between frames
+static ImFont* classicFont = nullptr; // Default font of the other themes while the modern one is in use
 static ImVec2 overlaySize(0.0f, 0.0f);
 static ImVec2 overlayPosition(-1000.0f, -1000.0f);
 static bool _hdrTonemapApplied = false;
@@ -504,6 +508,54 @@ static std::filesystem::path OverlayFontPath(const std::string& name)
     return fontsDir / path;
 }
 
+// The menu keeps its font when others get added, the first one added would become the default
+static void EnsureDefaultFont()
+{
+    auto& io = ImGui::GetIO();
+
+    if (io.FontDefault == nullptr)
+        io.FontDefault = io.Fonts->Fonts.empty() ? io.Fonts->AddFontDefault() : io.Fonts->Fonts[0];
+}
+
+static bool UsesHQFont() { return modernTheme || Config::Instance()->UseHQFont.value_or_default(); }
+
+// The modern theme only looks right at whole numbers, so the menu is 1x or 2x with it
+static int ModernMenuScale(float scale) { return scale >= 1.5f ? 2 : 1; }
+
+// Font size in pixels at the given scale
+static float MenuFontSize(float scale)
+{
+    if (modernTheme)
+        return ModernTheme::FontSize() * (float) ModernMenuScale(scale);
+
+    return std::round(scale * fontSize);
+}
+
+// Called between frames, the theme can't change while the menu is drawn
+static void UpdateModernTheme()
+{
+    if ((Config::Instance()->Theme.value_or_default() == MenuTheme::Modern) == modernTheme)
+        return;
+
+    modernTheme = !modernTheme;
+
+    auto& io = ImGui::GetIO();
+
+    if (modernTheme)
+    {
+        EnsureDefaultFont();
+        classicFont = io.FontDefault;
+        io.FontDefault = ModernTheme::EnsureFonts(hack_compressed_compressed_data_base85);
+    }
+    else
+    {
+        io.FontDefault = classicFont;
+    }
+
+    MenuCommon::ApplyThemeStyle();
+    lastMenuScale = 0.0f; // Sizes are set when the scale changes
+}
+
 static void UpdateOverlayFont()
 {
     auto config = Config::Instance();
@@ -529,9 +581,7 @@ static void UpdateOverlayFont()
     if (wanted.empty() && std::abs(letterSpacing) < 0.01f)
         return;
 
-    // The menu keeps its font, the first one added would become the default
-    if (io.FontDefault == nullptr)
-        io.FontDefault = io.Fonts->Fonts.empty() ? io.Fonts->AddFontDefault() : io.Fonts->Fonts[0];
+    EnsureDefaultFont();
 
     ImFontConfig fontConfig;
     fontConfig.GlyphExtraAdvanceX = letterSpacing;
@@ -643,6 +693,15 @@ struct NvngxPickSnapshot
 
 static std::optional<NvngxPickSnapshot> nvngxPickSnapshot;
 
+// Dimmed text on top of the last item of a list
+static void TextTag(const char* tag)
+{
+    if (ModernTheme::IsItemHighlighted())
+        ImGui::TextUnformatted(tag);
+    else
+        ImGui::TextDisabled("%s", tag);
+}
+
 // CARDS -----------------------------
 static void DrawCardTitle(const char* label)
 {
@@ -746,7 +805,14 @@ ScopedCard::~ScopedCard()
 
     const ImU32 borderColor = ImGui::GetColorU32(ImGuiCol_Separator);
 
-    if (_hasTitle)
+    if (ModernTheme::IsActive())
+    {
+        const float gap = ModernTheme::Units(2.0f);
+        const float top = _hasTitle ? _titleMin.y + ModernTheme::Units(6.0f) : _min.y;
+        ModernTheme::DrawGroupBox(drawList, ImRect(_min.x, top, max.x, max.y), _hasTitle ? _titleMin.x - gap : 0.0f,
+                                  _hasTitle ? _titleMax.x + gap : 0.0f);
+    }
+    else if (_hasTitle)
     {
         // Same half pixel offsets as AddRect. Top line goes through the middle of the title, with a gap for it
         const float r = style.ChildRounding;
@@ -1312,7 +1378,7 @@ void MenuCommon::RenderUpscalerCombo(const API api, Upscaler currentUpscaler, co
             ImGui::SameLine();
             ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - style.WindowPadding.x -
                                                                       ImGui::CalcTextSize(tag).x));
-            ImGui::TextDisabled(tag);
+            TextTag(tag);
         }
     }
 
@@ -1955,9 +2021,19 @@ static ImVec4 legacyHdrToneMap(const ImVec4& color)
 static ImVec4 toneMapColor(const ImVec4& color);
 
 // Status colors shared by the whole menu
-static ImVec4 StatusOk() { return toneMapColor(ImVec4(0.35f, 0.85f, 0.45f, 1.f)); }
-static ImVec4 StatusWarn() { return toneMapColor(ImVec4(1.f, 0.8f, 0.f, 1.f)); }
-static ImVec4 StatusError() { return toneMapColor(ImVec4(1.f, 0.f, 0.f, 1.f)); }
+// Darker ones for the gray background of the modern theme
+static ImVec4 StatusOk()
+{
+    return toneMapColor(modernTheme ? ImVec4(0.f, 0.4f, 0.f, 1.f) : ImVec4(0.35f, 0.85f, 0.45f, 1.f));
+}
+static ImVec4 StatusWarn()
+{
+    return toneMapColor(modernTheme ? ImVec4(0.5f, 0.25f, 0.f, 1.f) : ImVec4(1.f, 0.8f, 0.f, 1.f));
+}
+static ImVec4 StatusError()
+{
+    return toneMapColor(modernTheme ? ImVec4(0.8f, 0.f, 0.f, 1.f) : ImVec4(1.f, 0.f, 0.f, 1.f));
+}
 
 static ImVec4 toneMapColor(const ImVec4& color)
 {
@@ -2029,8 +2105,10 @@ static void MenuHdrCheck(ImGuiIO io)
 
 static float MenuResolutionScale(ImGuiIO io)
 {
+    auto snap = [](float scale) { return modernTheme ? (float) ModernMenuScale(scale) : scale; };
+
     if (Config::Instance()->MenuScale.has_value())
-        return Config::Instance()->MenuScale.value();
+        return snap(Config::Instance()->MenuScale.value());
 
     // Calculate menu scale according to display resolution
     float y = State::Instance().screenHeight;
@@ -2049,7 +2127,7 @@ static float MenuResolutionScale(ImGuiIO io)
     if (result > 2.0f)
         result = 2.0f;
 
-    return result;
+    return snap(result);
 }
 
 inline static std::string GetSourceString(UINT source)
@@ -2101,8 +2179,17 @@ void MenuCommon::ApplyThemeStyle()
 
     ImGuiStyle& style = ImGui::GetStyle();
 
+    if (modernTheme)
+    {
+        // Already scaled
+        ModernTheme::ApplyStyle(style, (int) MenuResolutionScale(ImGui::GetIO()), toneMapColor);
+        _hdrTonemapApplied = false;
+        MenuHdrCheck(ImGui::GetIO());
+        return;
+    }
+
     auto conf = Config::Instance();
-    bool lightTheme = conf->LightTheme.value_or_default();
+    bool lightTheme = conf->Theme.value_or_default() == MenuTheme::Light;
 
     style.WindowRounding = conf->MenuRounding.value_or_default();
     style.ChildRounding = 2.0f;
@@ -2693,6 +2780,7 @@ void MenuCommon::BeginMenuFrameIfNeeded(RenderMenuContext& ctx)
 
         MenuHdrCheck(io);
         UpdateOverlayFont();
+        UpdateModernTheme();
         ImGui::NewFrame();
 
         newFrame = true;
@@ -2745,8 +2833,8 @@ void MenuCommon::RenderSplashWindow(RenderMenuContext& ctx)
                 if (io.DisplaySize.y > baseScaleHeight)
                     splashScale = io.DisplaySize.y / baseScaleHeight;
 
-                if (config->UseHQFont.value_or_default())
-                    ImGui::PushFontSize(std::round(splashScale * fontSize));
+                if (UsesHQFont())
+                    ImGui::PushFontSize(MenuFontSize(splashScale));
                 else
                     ImGui::SetWindowFontScale(splashScale);
 
@@ -2756,7 +2844,7 @@ void MenuCommon::RenderSplashWindow(RenderMenuContext& ctx)
 
                 splashSize = ImGui::GetWindowSize();
 
-                if (config->UseHQFont.value_or_default())
+                if (UsesHQFont())
                     ImGui::PopFontSize();
 
                 ImGui::End();
@@ -2793,14 +2881,14 @@ void MenuCommon::RenderNotifications(RenderMenuContext& ctx)
     float notificationScale = 0.5f + slope * (screenHeight - 480.f);
     notificationScale = std::clamp(notificationScale, 0.5f, 2.0f);
 
-    if (config->UseHQFont.value_or_default())
-        ImGui::PushFontSize(std::round(notificationScale * fontSize));
+    if (UsesHQFont())
+        ImGui::PushFontSize(MenuFontSize(notificationScale));
 
     // No fallback font, SetWindowFontScale needs to be called after Begin()
 
     ImGui::RenderNotifications(ImGuiToastPos::TopCenter, notificationScale, tonemapRequired);
 
-    if (config->UseHQFont.value_or_default())
+    if (UsesHQFont())
         ImGui::PopFontSize();
 }
 
@@ -3017,7 +3105,11 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             }
 
             // Overlay font and size, the menu's unless set
-            const float overlayFontPx = std::round(fpsScale * config->FpsOverlayFontSize.value_or(fontSize));
+            float overlayFontPx = std::round(fpsScale * config->FpsOverlayFontSize.value_or(fontSize));
+
+            // The bitmap font only has whole multiples of its size
+            if (modernTheme && gOverlayFont == nullptr)
+                overlayFontPx = ModernTheme::SnapFontSize(overlayFontPx);
 
             if (gOverlayFont != nullptr)
                 ImGui::PushFont(gOverlayFont, overlayFontPx);
@@ -3745,8 +3837,8 @@ void MenuCommon::RenderUpscalerStateMessage(RenderMenuContext& ctx)
     {
         ImGui::Spacing();
 
-        if (config->UseHQFont.value_or_default())
-            ImGui::PushFontSize(std::round(fontSize * menuResScale * 2.0f));
+        if (UsesHQFont())
+            ImGui::PushFontSize(modernTheme ? MenuFontSize(menuResScale) : MenuFontSize(menuResScale * 2.0f));
         else
             ImGui::SetWindowFontScale(menuResScale * 2.0f);
 
@@ -3776,7 +3868,7 @@ void MenuCommon::RenderUpscalerStateMessage(RenderMenuContext& ctx)
                         joinedUpscalers.c_str());
             ImGui::PopTextWrapPos();
 
-            if (config->UseHQFont.value_or_default())
+            if (UsesHQFont())
                 ImGui::PopFontSize();
             else
                 ImGui::SetWindowFontScale(menuResScale);
@@ -3795,7 +3887,7 @@ void MenuCommon::RenderUpscalerStateMessage(RenderMenuContext& ctx)
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
 
-            if (config->UseHQFont.value_or_default())
+            if (UsesHQFont())
                 ImGui::PopFont();
             else
                 ImGui::SetWindowFontScale(menuResScale);
@@ -3807,8 +3899,8 @@ void MenuCommon::RenderUpscalerStateMessage(RenderMenuContext& ctx)
     {
         ImGui::Spacing();
 
-        if (config->UseHQFont.value_or_default())
-            ImGui::PushFontSize(std::round(fontSize * menuResScale * 2.0f));
+        if (UsesHQFont())
+            ImGui::PushFontSize(modernTheme ? MenuFontSize(menuResScale) : MenuFontSize(menuResScale * 2.0f));
         else
             ImGui::SetWindowFontScale(menuResScale * 2.0f);
 
@@ -3817,7 +3909,7 @@ void MenuCommon::RenderUpscalerStateMessage(RenderMenuContext& ctx)
                     currentFeature->Name().c_str());
         ImGui::PopTextWrapPos();
 
-        if (config->UseHQFont.value_or_default())
+        if (UsesHQFont())
             ImGui::PopFont();
         else
             ImGui::SetWindowFontScale(menuResScale);
@@ -4490,64 +4582,6 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
     }
 }
 
-// Draws a line wherever an integer slider switches to the next step, so it's visible where to click
-static void DrawSliderStepMarks(const ImVec2& framePos, float frameWidth, float frameHeight, int stepCount)
-{
-    if (stepCount < 2)
-        return;
-
-    constexpr float grabPadding = 2.0f; // Hardcoded in ImGui as well
-    const float sliderSize = frameWidth - grabPadding * 2.0f;
-    const float grabSize =
-        std::min(std::max(sliderSize / (float) stepCount, ImGui::GetStyle().GrabMinSize), sliderSize);
-    const float firstGrabCenter = framePos.x + grabPadding + grabSize * 0.5f;
-    const float grabTravel = (sliderSize - grabSize) / (float) (stepCount - 1);
-    const float inset = frameHeight * 0.2f;
-    const ImU32 color = ImGui::GetColorU32(ImGuiCol_Text, 0.35f);
-    auto drawList = ImGui::GetWindowDrawList();
-
-    for (int step = 1; step < stepCount; step++)
-    {
-        // Snapped to the pixel grid to keep the 1 px line sharp, AddLine already centers it on the pixel
-        const float x = std::floor(firstGrabCenter + grabTravel * ((float) step - 0.5f));
-        drawList->AddLine(ImVec2(x, framePos.y + inset), ImVec2(x, framePos.y + frameHeight - inset), color);
-    }
-}
-
-// Integer slider over [0, stepCount) with step marks and stepName(step) as the shown text
-// Clicking a step applies it right away, while dragging only applies the step it's released on,
-// so switching e.g. from Off to 4X doesn't go through every mode in between
-// Returns true when step got changed
-static bool RenderStepSlider(const char* label, int& step, int stepCount,
-                             const std::function<std::string(int)>& stepName)
-{
-    // Step under the grab during a drag, -1 when not dragging
-    auto storage = ImGui::GetStateStorage();
-    const ImGuiID id = ImGui::GetID(label);
-    const int draggedStep = storage->GetInt(id, -1);
-    int shownStep = draggedStep >= 0 ? draggedStep : step;
-
-    const ImVec2 sliderPos = ImGui::GetCursorScreenPos();
-    const float sliderWidth = ImGui::CalcItemWidth();
-    const float sliderHeight = ImGui::GetFrameHeight();
-    ImGui::SliderInt(label, &shownStep, 0, stepCount - 1, stepName(shownStep).c_str(), ImGuiSliderFlags_NoInput);
-    DrawSliderStepMarks(sliderPos, sliderWidth, sliderHeight, stepCount);
-
-    // The click itself moves the grab on the activation frame, that's the only change applied immediately
-    const bool apply = (ImGui::IsItemActivated() || ImGui::IsItemDeactivated()) && shownStep != step;
-
-    if (ImGui::IsItemActive())
-        storage->SetInt(id, shownStep);
-    else if (draggedStep >= 0)
-        storage->SetInt(id, -1);
-
-    if (!apply)
-        return false;
-
-    step = shownStep;
-    return true;
-}
-
 // Slider for overriding the game's FG ratio: Off, Default (no override), 2X, 3X... up to maxInterpolationCount
 static bool RenderRatioOverrideSlider(const char* label, CustomOptional<int, NoDefault>& setting,
                                       int maxInterpolationCount)
@@ -4562,7 +4596,7 @@ static bool RenderRatioOverrideSlider(const char* label, CustomOptional<int, NoD
         return step == 0 ? "Off" : step == 1 ? "Default" : std::format("{}X", step);
     };
 
-    if (!RenderStepSlider(label, index, maxInterpolationCount + 2, stepName))
+    if (!ModernTheme::StepSlider(label, index, maxInterpolationCount + 2, stepName))
         return false;
 
     if (index == 1)
@@ -5502,7 +5536,7 @@ void MenuCommon::RenderFGModeSlider(RenderMenuContext& ctx, const char* label, i
 
     ImGui::PushItemWidth(150.0f * ctx.menuResScale);
 
-    if (RenderStepSlider(label, index, (int) modes.size(), stepName) && modes[index] != current)
+    if (ModernTheme::StepSlider(label, index, (int) modes.size(), stepName) && modes[index] != current)
     {
         const int mode = modes[index];
         fgHotkeyLeftDefault = false;
@@ -7912,19 +7946,26 @@ void MenuCommon::RenderActiveImageSettings(RenderMenuContext& ctx)
                     ScopedIndent indent {};
                     ImGui::Spacing();
 
-                    const char* optiModels[] = { LOC(UI_Natural_D10), "B50-E1", LOC(UI_Crisp_D10_p50) };
-                    int optiModel = std::clamp(config->OptiSharpenModel.value_or_default(), 0, 2);
+                    const char* optiModels[] = { LOC(UI_Natural_D10), "B50-E1", LOC(UI_Crisp_D10_p50), "GT-16-Rich" };
+                    int optiModel =
+                        std::clamp(config->OptiSharpenModel.value_or_default(), 0, IM_ARRAYSIZE(optiModels) - 1);
 
                     if (ImGui::Combo("Model", &optiModel, optiModels, IM_ARRAYSIZE(optiModels)))
                         config->OptiSharpenModel = optiModel;
 
-                    ShowTooltip("Natural D10 (default): Natural sharpening.\n"
-                                "B50-E1: Natural, blended with a model taught by DLSS M, fewer dark outlines.\n"
-                                "Weaker on XeSS / DLSS, reaches twice the usual strength at the top of the slider.\n"
-                                "Crisp D10 p50: Stronger.\n"
-                                "Dx11 runs them in fp32, Dx12 / Vulkan in half precision written for packed math.\n"
-                                "All use a 25 tap (5x5) window and overshoot the local range by up to 15%.\n"
-                                "Each model scales the strength (Natural x0.85, B50-E1 x2.0, Crisp x1.075).");
+                    ShowTooltip("Natural D10\n"
+                                "Balanced sharpening with a natural look.\n"
+                                "Trained on HDR photos and synthetic scenes with simulated TAA.\n\n"
+                                "B50-E1\n"
+                                "Fewer dark outlines and a higher strength range.\n"
+                                "Trained using a blend of Natural-V4p2 and a DLSS M teacher.\n\n"
+                                "Crisp D10 p50\n"
+                                "Stronger sharpening for a crisper image.\n"
+                                "Trained on the same data as Natural, with sharper targets.\n\n"
+                                "GT-16-Rich\n"
+                                "Enhanced fine detail and texture recovery.\n"
+                                "Trained on rendered scenes including Sponza and Bistro,\n"
+                                "using supersampled reference images.");
 
                     const char* optiViews[] = { "Normal", LOC(UI_Sharpening_map), LOC(UI_Change_magnitude) };
                     int optiView = std::clamp(config->OptiSharpenDebugView.value_or_default(), 0, 2);
@@ -8776,7 +8817,25 @@ void MenuCommon::RenderThemeSettings(RenderMenuContext& ctx)
         ScopedIndent indent {};
         ImGui::Spacing();
 
-        bool lightTheme = config->LightTheme.value_or_default();
+        static constexpr const char* themes[] = { "Dark", "Light", "Modern" }; // Same order as in MenuTheme
+        int theme = (int) config->Theme.value_or_default();
+
+        ImGui::SetNextItemWidth(150.0f * ctx.menuResScale);
+        if (ImGui::Combo("Theme", &theme, themes, (int) std::size(themes)))
+        {
+            config->Theme = (MenuTheme) theme;
+
+            // Switching from or to the modern theme happens before the next frame
+            if (!modernTheme && config->Theme != MenuTheme::Modern)
+                ApplyThemeStyle();
+        }
+
+        // Comes with its own colors
+        if (modernTheme)
+        {
+            ImGui::Spacing();
+            return;
+        }
 
         static constexpr std::pair<const char*, ImVec4> presets[] = {
             { "Blue", { 0.00f, 0.40f, 0.77f, 1.0f } },   { "Teal", { 0.00f, 1.00f, 0.91f, 1.0f } },
@@ -8808,12 +8867,6 @@ void MenuCommon::RenderThemeSettings(RenderMenuContext& ctx)
             }
             ImGui::PopID();
         };
-
-        if (ImGui::Checkbox(LOC(CHK_Light_Theme_117), &lightTheme))
-        {
-            config->LightTheme = lightTheme;
-            ApplyThemeStyle();
-        }
 
         SectionTitle(LOC(SEP_Accent_Colour_182));
 
@@ -9205,8 +9258,16 @@ void MenuCommon::RenderFpsOverlaySettings(RenderMenuContext& ctx)
                 config->FpsOverlayGraphHeight = graphHeight;
 
             float rounding = config->FpsOverlayRounding.value_or_default();
-            if (ImGui::SliderFloat(LOC(UI_Corner_Rounding), &rounding, 0.0f, 16.0f, rounding < 0.5f ? "Square" : LOC(UI_S_0f_px),
-                                   ImGuiSliderFlags_AlwaysClamp))
+            if (ModernTheme::IsActive())
+            {
+                const auto text = rounding < 0.5f ? std::string("Square") : StrFmt("%.0f px", rounding);
+
+                ImGui::SetNextItemWidth(ModernTheme::Units(65.0f));
+                if (const int direction = ModernTheme::SpinBox("Corner Rounding", text.c_str()))
+                    config->FpsOverlayRounding = std::clamp(std::round(rounding) + (float) direction, 0.0f, 16.0f);
+            }
+            else if (ImGui::SliderFloat(LOC(UI_Corner_Rounding), &rounding, 0.0f, 16.0f,
+                                        rounding < 0.5f ? "Square" : LOC(UI_S_0f_px), ImGuiSliderFlags_AlwaysClamp))
             {
                 config->FpsOverlayRounding = std::round(rounding);
             }
@@ -9266,16 +9327,34 @@ void MenuCommon::RenderFpsOverlaySettings(RenderMenuContext& ctx)
 
             // 7, below the range, is the menu's font size
             float fontSizeValue = config->FpsOverlayFontSize.value_or(7.0f);
-            if (ImGui::SliderFloat(LOC(UI_Font_Size), &fontSizeValue, 7.0f, 48.0f,
-                                   config->FpsOverlayFontSize.has_value() ? LOC(UI_S_0f_px) : LOC(UI_Menu_font_size),
-                                   ImGuiSliderFlags_AlwaysClamp))
+            if (ModernTheme::IsActive())
+            {
+                const auto text =
+                    config->FpsOverlayFontSize.has_value() ? StrFmt("%.0f px", fontSizeValue) : std::string("Auto");
+
+                ImGui::SetNextItemWidth(ModernTheme::Units(65.0f));
+                if (const int direction = ModernTheme::SpinBox("Font Size", text.c_str()))
+                {
+                    const float newSize = std::min(std::round(fontSizeValue) + (float) direction, 48.0f);
+
+                    if (newSize < 8.0f)
+                        config->FpsOverlayFontSize.reset();
+                    else
+                        config->FpsOverlayFontSize = newSize;
+                }
+            }
+            else if (ImGui::SliderFloat(LOC(UI_Font_Size), &fontSizeValue, 7.0f, 48.0f,
+                                        config->FpsOverlayFontSize.has_value() ? LOC(UI_S_0f_px) : LOC(UI_Menu_font_size),
+                                        ImGuiSliderFlags_AlwaysClamp))
             {
                 if (fontSizeValue < 8.0f)
                     config->FpsOverlayFontSize.reset();
                 else
                     config->FpsOverlayFontSize = std::round(fontSizeValue);
             }
-            ShowTooltip(LOC(UI_Before_the_overlay_s_scale_the_far_left_is_the_menu_s_font_s));
+            ShowTooltip(ModernTheme::IsActive()
+                            ? "Before the overlay's scale, Auto is the menu's font size"
+                            : LOC(UI_Before_the_overlay_s_scale_the_far_left_is_the_menu_s_font_s));
 
             float letterSpacing = config->FpsOverlayLetterSpacing.value_or_default();
             if (ImGui::SliderFloat(LOC(UI_Letter_Spacing), &letterSpacing, -2.0f, 8.0f, LOC(UI_S_1f_px),
@@ -9324,7 +9403,9 @@ void MenuCommon::RenderFpsOverlaySettings(RenderMenuContext& ctx)
             {
                 const auto& style = ImGui::GetStyle();
                 const float gap = style.ItemSpacing.x * 2.0f;
-                const float width = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+                const float button = ModernTheme::IsActive() ? ModernTheme::Units(ModernTheme::ColorDropdownWidth)
+                                                             : ImGui::GetFrameHeight();
+                const float width = button + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
 
                 if (!firstColorItem && ImGui::GetItemRectMax().x + gap + width <= rowRight)
                     ImGui::SameLine(0.0f, gap);
@@ -9614,7 +9695,18 @@ void MenuCommon::RenderDxgiVsyncSettings(RenderMenuContext& ctx)
     ImGui::PushItemWidth(50.0f * menuResScale);
 
     auto vsyncBuf = StrFmt("%d", config->VsyncInterval.value_or_default());
-    if (ImGui::BeginCombo(LOC(LBL_Sync_Int), vsyncBuf.c_str()))
+    if (ModernTheme::IsActive())
+    {
+        const int interval = (int) config->VsyncInterval.value_or_default();
+        const int newInterval = std::clamp(interval + ModernTheme::SpinBox("Sync Int.", vsyncBuf.c_str()), 0, 3);
+
+        if (newInterval != interval)
+        {
+            config->VsyncInterval = (UINT) newInterval;
+            vsyncChanged = true;
+        }
+    }
+    else if (ImGui::BeginCombo(LOC(LBL_Sync_Int), vsyncBuf.c_str()))
     {
         if (ImGui::Selectable("0", config->VsyncInterval.value_or_default() == 0))
         {
@@ -9873,7 +9965,23 @@ void MenuCommon::RenderApiAndTextureSettings(RenderMenuContext& ctx)
 
             auto selectedAF =
                 config->AnisotropyOverride.has_value() ? std::to_string(config->AnisotropyOverride.value()) : LOC(UI_Auto);
-            if (ImGui::BeginCombo(LOC(LBL_Force_Aniso), selectedAF.c_str()))
+            if (ModernTheme::IsActive())
+            {
+                // Auto, 1, 2, 4, 8, 16
+                const int value = config->AnisotropyOverride.value_or(0);
+                const int step = value <= 0 ? 0 : (int) std::bit_width((unsigned int) value);
+                const int newStep =
+                    std::clamp(step + ModernTheme::SpinBox("Force Anisotropic Filtering", selectedAF.c_str()), 0, 5);
+
+                if (newStep != step)
+                {
+                    if (newStep == 0)
+                        config->AnisotropyOverride.reset();
+                    else
+                        config->AnisotropyOverride = 1 << (newStep - 1);
+                }
+            }
+            else if (ImGui::BeginCombo(LOC(LBL_Force_Aniso), selectedAF.c_str()))
             {
                 if (ImGui::Selectable(LOC(UI_Auto), !config->AnisotropyOverride.has_value()))
                     config->AnisotropyOverride.reset();
@@ -9955,6 +10063,24 @@ void MenuCommon::RenderMenuScaleSettings(RenderMenuContext& ctx)
     SectionTitle(LOC(UI_Menu));
 
     ImGui::PushItemWidth(100.0f * menuResScale);
+
+    if (modernTheme)
+    {
+        const auto autoScale = config->MenuScale.has_value() ? LOC(UI_Auto) : StrFmt("Auto (%dx)", (int) menuResScale);
+        const char* scales[] = { autoScale.c_str(), "1x", "2x" };
+        int selected = config->MenuScale.has_value() ? (int) menuResScale : 0;
+
+        if (ImGui::Combo("Menu Scale", &selected, scales, (int) std::size(scales)))
+        {
+            if (selected == 0)
+                config->MenuScale.reset();
+            else
+                config->MenuScale = (float) selected;
+        }
+
+        ImGui::PopItemWidth();
+        return;
+    }
 
     auto autoText = config->MenuScale.has_value() ? LOC(UI_Auto) : StrFmt(LOC(TXT_Auto_fmt), menuResScale);
     // clang-format off
@@ -10102,6 +10228,13 @@ static std::string NvngxFgName(const State& state)
     }
 }
 
+static std::string InputApiLabel(const State& state, IFeature* currentFeature)
+{
+    if (currentFeature == nullptr || !currentFeature->IsInited())
+        return "None";
+    return ApiUpscalerInputName(state.currentInputApiName);
+}
+
 void MenuCommon::RenderStatusInfo(RenderMenuContext& ctx)
 {
     auto& state = ctx.state;
@@ -10204,7 +10337,7 @@ void MenuCommon::RenderStatusInfo(RenderMenuContext& ctx)
                                : IdentifyGpu::gameUsesVkd3dProton() ? " (VKD3D)"
                                                                     : ""));
             pair("Swapchain", ApiName(state.swapchainApi));
-            pair(LOC(UI_Input), ApiUpscalerInputName(state.currentInputApiName));
+            pair(LOC(UI_Input), InputApiLabel(state, currentFeature));
 
             if (active)
             {
@@ -10327,12 +10460,20 @@ void MenuCommon::RenderStatusInfo(RenderMenuContext& ctx)
 
 static bool IsUpscalerActive(IFeature* feature) { return feature != nullptr && !feature->IsFrozen(); }
 
-static float FooterPlotHeight() { return ImGui::GetFrameHeight() * 1.0f; }
+static float FooterPlotHeight()
+{
+    return ModernTheme::IsActive() ? ModernTheme::Units(28.0f) : ImGui::GetFrameHeight();
+}
 
 // Everything RenderMainMenuFooter draws, every item is followed by the item spacing
 static float FooterHeight()
 {
     const auto& style = ImGui::GetStyle();
+
+    // Graphs, buttons and the status bar
+    if (ModernTheme::IsActive())
+        return style.ItemSpacing.y * 4.0f + ImGui::GetTextLineHeight() + FooterPlotHeight() +
+               ModernTheme::Units(ModernTheme::DialogButtonHeight) + ModernTheme::StatusPaneHeight();
 
     return 1.0f + style.ItemSpacing.y * 5.0f + ImGui::GetTextLineHeight() + FooterPlotHeight() +
            ImGui::GetFrameHeight();
@@ -10576,6 +10717,82 @@ void MenuCommon::RenderCustomTabSettings(RenderMenuContext& ctx)
     }
 }
 
+struct CompactStatus
+{
+    const char* label;
+    std::string text;
+    ImVec4 color;
+};
+
+// State of the upscaler, FG and spoofing in a few words, visible on every tab
+static std::vector<CompactStatus> GetCompactStatus(State& state, Config* config, IFeature* currentFeature)
+{
+    std::vector<CompactStatus> items;
+    const ImVec4 dimmed = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+
+    if (currentFeature == nullptr || !currentFeature->IsInited())
+        items.push_back({ "SR", "None", dimmed });
+    else if (currentFeature->IsFrozen())
+        items.push_back({ "SR", "Idle", StatusWarn() });
+    else
+    {
+        const float renderWidth = (float) currentFeature->RenderWidth();
+        const float upscaleRatio = renderWidth > 0.0f ? (float) currentFeature->TargetWidth() / renderWidth : 0.0f;
+
+        items.push_back({ "SR", StrFmt("%s (%.2f)", currentFeature->ShortName().c_str(), upscaleRatio), StatusOk() });
+    }
+
+    auto fg = state.CurrentFG();
+
+    // Nvngx replacements don't use currentFG, have to use the DLSSG state detected from the game.
+    // Flip Meter calls the replacement itself and counts its own frames
+    if (state.activeFgNvngx != FGNvngxReplacement::None && state.activeFgOutput != FGOutput::FlipMeter)
+    {
+        const int detectedCount = state.DlssgDetectedInterpolationCount();
+
+        if (detectedCount <= 0)
+        {
+            items.push_back({ "FG", "Off", dimmed });
+        }
+        else
+        {
+            const bool unsupported = detectedCount > Nvngx_FG::getMaxFakeFramesCount();
+            items.push_back({ "FG", StrFmt("%s %dx", NvngxFgName(state).c_str(), detectedCount + 1),
+                              unsupported ? StatusWarn() : StatusOk() });
+        }
+    }
+    else if (fg != nullptr && fg->IsGenerating())
+    {
+        // Reprojection as the output generates no frames
+        if (state.activeFgOutput == FGOutput::Reprojection)
+            items.push_back({ "FG", fg->Name(), StatusOk() });
+        else
+            items.push_back({ "FG", StrFmt("%s %ux", fg->Name(), fg->GetInterpolatedFrameCount() + 1), StatusOk() });
+    }
+    else
+    {
+        items.push_back({ "FG", "Off", dimmed });
+    }
+
+    const bool dxgiSpoofing = config->DxgiSpoofing.value_or_default();
+    const bool vkSpoofing = config->VulkanSpoofing.value_or_default();
+    const bool vkExtSpoofing = config->VulkanExtensionSpoofing.value_or_default();
+
+    const char* spoofing = vkSpoofing && vkExtSpoofing ? "VLK + Ext"
+                           : vkSpoofing                ? "VLK"
+                           : vkExtSpoofing             ? "VLK Ext"
+                           : dxgiSpoofing              ? "DXGI"
+                                                       : nullptr;
+
+    items.push_back({ "Spoof", spoofing != nullptr ? spoofing : "No", spoofing != nullptr ? StatusOk() : dimmed });
+
+    // OptiPatcher status only visible when used
+    if (state.isOptiPatcherSucceed)
+        items.push_back({ "OP", "Yes", StatusOk() });
+
+    return items;
+}
+
 void MenuCommon::RenderMainMenuTabs(RenderMenuContext& ctx)
 {
     auto& state = ctx.state;
@@ -10654,6 +10871,90 @@ void MenuCommon::RenderMainMenuTabs(RenderMenuContext& ctx)
         }
     }
 
+    auto drawTabContent = [&]()
+    {
+        if (selectedMenuTab >= builtinTabCount)
+        {
+            PluginApi::DrawTab(selectedMenuTab - builtinTabCount, menuResScale, toneMapColor);
+            return;
+        }
+
+        const Tab& tab = tabs[selectedMenuTab];
+
+        if (tab.draw != nullptr)
+            tab.draw(ctx);
+
+        size_t boxCount = 0;
+        const MenuBox* boxes = GetMenuBoxes(boxCount);
+        DrawFn lastSource = nullptr;
+
+        for (size_t i = 0; i < boxCount; i++)
+        {
+            if (strcmp(boxes[i].tab, tab.label) != 0)
+                continue;
+
+            // A function with several boxes is drawn once for all of them
+            if (boxes[i].draw == nullptr)
+            {
+                if (boxes[i].source != lastSource)
+                    boxes[i].source(ctx);
+            }
+            else
+            {
+                boxes[i].draw(ctx);
+            }
+
+            lastSource = boxes[i].source;
+        }
+    };
+
+    // Tabs on top of the content instead of a sidebar
+    if (ModernTheme::IsActive())
+    {
+        ImVector<ModernTheme::TabItem> items;
+        std::vector<int> itemTabs;
+        int selectedItem = 0;
+
+        for (int i = 0; i < tabCount; i++)
+        {
+            if (!isTabVisible(i))
+                continue;
+
+            if (i == selectedMenuTab)
+                selectedItem = items.Size;
+
+            if (i >= builtinTabCount)
+            {
+                const auto& pluginTab = pluginTabs[i - builtinTabCount];
+                items.push_back({ pluginTab.name.c_str(), pluginTab.description.c_str() });
+            }
+            else
+            {
+                items.push_back({ tabs[i].displayLabel != nullptr ? tabs[i].displayLabel(ctx) : tabs[i].label });
+            }
+
+            itemTabs.push_back(i);
+        }
+
+        const float pageHeight = ImGui::GetContentRegionAvail().y - FooterHeight();
+
+        const int clicked = ModernTheme::TabStrip(items, selectedItem, pageHeight);
+
+        ImGui::PushID(selectedMenuTab);
+        ModernTheme::BeginPage("##MenuTabBody", true);
+
+        drawTabContent();
+
+        ModernTheme::EndPage();
+        ImGui::PopID();
+
+        // On the next frame, so the tab and its page change together
+        if (clicked >= 0)
+            selectedMenuTab = itemTabs[clicked];
+
+        return;
+    }
+
     const auto& style = ImGui::GetStyle();
 
     // Space kept free below for the frametime graph and the buttons
@@ -10714,12 +11015,10 @@ void MenuCommon::RenderMainMenuTabs(RenderMenuContext& ctx)
             drawList->PopClipRect();
         }
 
-        // OptiPatcher status only visible when used
-        const bool optiPatcher = state.isOptiPatcherSucceed;
-
         // Compact state of the upscaler and FG pinned to the bottom of the sidebar
-        const float statusLines = 3.0f + (optiPatcher ? 1.0f : 0.0f);
-        const float statusHeight = 1.0f + ImGui::GetTextLineHeightWithSpacing() * statusLines + style.ItemSpacing.y;
+        const auto statusItems = GetCompactStatus(state, config, currentFeature);
+        const float statusHeight =
+            1.0f + ImGui::GetTextLineHeightWithSpacing() * (float) statusItems.size() + style.ItemSpacing.y;
         const float gap = ImGui::GetContentRegionAvail().y - statusHeight - style.ItemSpacing.y;
         if (gap > 0.0f)
             ImGui::Dummy(ImVec2(0.0f, gap));
@@ -10727,79 +11026,11 @@ void MenuCommon::RenderMainMenuTabs(RenderMenuContext& ctx)
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::TextDisabled("SR");
-        ImGui::SameLine(0.0f, 8.0f * menuResScale);
-        if (currentFeature == nullptr || !currentFeature->IsInited())
-            ImGui::TextDisabled(LOC(UI_None));
-        else if (currentFeature->IsFrozen())
-            ImGui::TextColored(StatusWarn(), "Idle");
-        else
+        for (const auto& item : statusItems)
         {
-            const float renderWidth = (float) currentFeature->RenderWidth();
-            const float upscaleRatio = renderWidth > 0.0f ? (float) currentFeature->TargetWidth() / renderWidth : 0.0f;
-
-            ImGui::TextColored(StatusOk(), LOC(UI_s_2f), currentFeature->ShortName().c_str(), upscaleRatio);
-        }
-
-        ImGui::TextDisabled("FG");
-        ImGui::SameLine(0.0f, 8.0f * menuResScale);
-        auto fg = state.CurrentFG();
-
-        // Nvngx replacements don't use currentFG, have to use the DLSSG state detected from the game.
-        // Flip Meter calls the replacement itself and counts its own frames
-        const FGNvngxReplacement activeNvngxFg = state.activeFgNvngx;
-
-        if (activeNvngxFg != FGNvngxReplacement::None && state.activeFgOutput != FGOutput::FlipMeter)
-        {
-            const std::string nvngxName = NvngxFgName(state);
-            const int detectedCount = state.DlssgDetectedInterpolationCount();
-
-            if (detectedCount <= 0)
-            {
-                ImGui::TextDisabled(LOC(UI_Off));
-            }
-
-            else
-            {
-                const bool unsupported = detectedCount > Nvngx_FG::getMaxFakeFramesCount();
-                ImGui::TextColored(unsupported ? StatusWarn() : StatusOk(), LOC(UI_s_dx), nvngxName.c_str(),
-                                   detectedCount + 1);
-            }
-        }
-
-        else if (fg != nullptr && fg->IsGenerating())
-        {
-            // Reprojection as the output generates no frames
-            if (state.activeFgOutput == FGOutput::Reprojection)
-                ImGui::TextColored(StatusOk(), "%s", fg->Name());
-            else
-                ImGui::TextColored(StatusOk(), LOC(UI_s_ux), fg->Name(), fg->GetInterpolatedFrameCount() + 1);
-        }
-        else
-            ImGui::TextDisabled(LOC(UI_Off));
-
-        const bool dxgiSpoofing = config->DxgiSpoofing.value_or_default();
-        const bool vkSpoofing = config->VulkanSpoofing.value_or_default();
-        const bool vkExtSpoofing = config->VulkanExtensionSpoofing.value_or_default();
-
-        ImGui::TextDisabled("Spoof");
-        ImGui::SameLine(0.0f, 8.0f * menuResScale);
-        if (vkSpoofing && vkExtSpoofing)
-            ImGui::TextColored(StatusOk(), LOC(UI_VLK_Ext));
-        else if (vkSpoofing)
-            ImGui::TextColored(StatusOk(), "VLK");
-        else if (vkExtSpoofing)
-            ImGui::TextColored(StatusOk(), LOC(UI_VLK_Ext_2));
-        else if (dxgiSpoofing)
-            ImGui::TextColored(StatusOk(), "DXGI");
-        else
-            ImGui::TextDisabled("No");
-
-        if (optiPatcher)
-        {
-            ImGui::TextDisabled("OP");
+            ImGui::TextDisabled("%s", item.label);
             ImGui::SameLine(0.0f, 8.0f * menuResScale);
-            ImGui::TextColored(StatusOk(), "Yes");
+            ImGui::TextColored(item.color, "%s", item.text.c_str());
         }
     }
 
@@ -10810,54 +11041,14 @@ void MenuCommon::RenderMainMenuTabs(RenderMenuContext& ctx)
     // Scrollable content of the tab -----------------------------
     ImGui::BeginChild(LOC(UI_MenuContent), ImVec2(0.0f, -footerHeight), ImGuiChildFlags_NavFlattened,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    if (selectedMenuTab >= builtinTabCount)
-    {
-        // Own ID per tab, so every tab remembers its scroll position
-        ImGui::PushID(selectedMenuTab);
-        ImGui::BeginChild(LOC(UI_MenuTabBody), ImVec2(0.0f, 0.0f));
+    // Own ID per tab, so every tab remembers its scroll position
+    ImGui::PushID(selectedMenuTab);
+    ImGui::BeginChild(LOC(UI_MenuTabBody), ImVec2(0.0f, 0.0f));
 
-        PluginApi::DrawTab(selectedMenuTab - builtinTabCount, menuResScale, toneMapColor);
+    drawTabContent();
 
-        ImGui::EndChild();
-        ImGui::PopID();
-    }
-    else
-    {
-        const Tab& tab = tabs[selectedMenuTab];
-
-        // Own ID per tab, so every tab remembers its scroll position
-        ImGui::PushID(selectedMenuTab);
-        ImGui::BeginChild(LOC(UI_MenuTabBody), ImVec2(0.0f, 0.0f));
-
-        if (tab.draw != nullptr)
-            tab.draw(ctx);
-
-        size_t boxCount = 0;
-        const MenuBox* boxes = GetMenuBoxes(boxCount);
-        DrawFn lastSource = nullptr;
-
-        for (size_t i = 0; i < boxCount; i++)
-        {
-            if (strcmp(boxes[i].tab, tab.label) != 0)
-                continue;
-
-            // A function with several boxes is drawn once for all of them
-            if (boxes[i].draw == nullptr)
-            {
-                if (boxes[i].source != lastSource)
-                    boxes[i].source(ctx);
-            }
-            else
-            {
-                boxes[i].draw(ctx);
-            }
-
-            lastSource = boxes[i].source;
-        }
-
-        ImGui::EndChild();
-        ImGui::PopID();
-    }
+    ImGui::EndChild();
+    ImGui::PopID();
     ImGui::EndChild();
     ImGui::PopStyleColor();
 }
@@ -10919,8 +11110,11 @@ void MenuCommon::RenderUpscalerTimeGraph(RenderMenuContext& ctx)
 
 void MenuCommon::RenderMainMenuFooter(RenderMenuContext& ctx)
 {
-    ImGui::Separator();
-    ImGui::Spacing();
+    if (!ModernTheme::IsActive())
+    {
+        ImGui::Separator();
+        ImGui::Spacing();
+    }
 
     // Placed by hand instead of using a table or SameLine. Both of them carry the text baseline of the
     // first graph over to the second one, which made it sit a few pixels lower
@@ -11004,10 +11198,61 @@ void MenuCommon::RenderShaderTimes(RenderMenuContext& ctx)
     }
 }
 
+static constexpr auto wikiTooltip = "Compatibility list, known issues and FG options explained";
+
+static void OpenWiki()
+{
+    ImGui::GetPlatformIO().Platform_OpenInShellFn(ImGui::GetCurrentContext(),
+                                                  "https://github.com/optiscaler/OptiScaler/wiki");
+}
+
 void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
 {
     auto config = ctx.config;
     auto& io = ctx.io;
+
+    const auto saveLabel = LOC(BTN_Save_Settings_164);
+    const auto closeLabel = LOC(Close);
+
+    if (ModernTheme::IsActive())
+    {
+        // The wiki is opened by the question mark in the title bar
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("bilibili 小雲浅浅 汉化");
+        ImGui::SameLine();
+
+        const float spacing = ModernTheme::Units(6.0f);
+        const float buttonsWidth =
+            ModernTheme::DialogButtonWidth(saveLabel) + spacing + ModernTheme::DialogButtonWidth(closeLabel);
+
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonsWidth);
+
+        if (ModernTheme::DialogButton(saveLabel, true))
+            config->SaveIni();
+
+        ImGui::SameLine(0.0f, spacing);
+
+        if (ModernTheme::DialogButton(closeLabel))
+            CloseMenu(io);
+
+        // Status bar, panes of the same width
+        const auto items = GetCompactStatus(ctx.state, config, ctx.currentFeature);
+        const float gap = ModernTheme::Units(2.0f);
+        const float count = (float) items.size();
+        const float width = std::floor((ImGui::GetContentRegionAvail().x - gap * (count - 1.0f)) / count);
+
+        for (size_t i = 0; i < items.size(); i++)
+        {
+            if (i > 0)
+                ImGui::SameLine(0.0f, gap);
+
+            // The last one also takes what's left from the rounding
+            ModernTheme::StatusPane(items[i].label, items[i].text.c_str(), items[i].color,
+                                    i + 1 < items.size() ? width : 0.0f);
+        }
+
+        return;
+    }
 
     // BOTTOM LINE ---------------
     if (ImGui::Button(LOC(BTN_Open_Wiki_165)))
@@ -11024,9 +11269,6 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
 
     ImGui::SameLine();
 
-    const auto saveLabel = LOC(BTN_Save_Settings_164);
-    const auto closeLabel = LOC(Close);
-
     auto& style = ImGui::GetStyle();
     float rightButtonsWidth = ImGui::CalcTextSize(saveLabel, nullptr, true).x +
                               ImGui::CalcTextSize(closeLabel, nullptr, true).x + style.FramePadding.x * 4.0f + 6.0f;
@@ -11040,18 +11282,21 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
     ImGui::SameLine(0.0f, 6.0f);
 
     if (ImGui::Button(closeLabel))
-    {
-        _isVisible = false;
-        hasGamepad = (io.BackendFlags | ImGuiBackendFlags_HasGamepad) > 0;
-        io.BackendFlags &= 30;
-        io.ConfigFlags = ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange | ImGuiConfigFlags_NoKeyboard;
+        CloseMenu(io);
+}
 
-        _showMipmapCalcWindow = false;
-        _showHudlessWindow = false;
-        io.MouseDrawCursor = false;
-        io.WantCaptureKeyboard = false;
-        io.WantCaptureMouse = false;
-    }
+void MenuCommon::CloseMenu(ImGuiIO& io)
+{
+    _isVisible = false;
+    hasGamepad = (io.BackendFlags | ImGuiBackendFlags_HasGamepad) > 0;
+    io.BackendFlags &= 30;
+    io.ConfigFlags = ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange | ImGuiConfigFlags_NoKeyboard;
+
+    _showMipmapCalcWindow = false;
+    _showHudlessWindow = false;
+    io.MouseDrawCursor = false;
+    io.WantCaptureKeyboard = false;
+    io.WantCaptureMouse = false;
 }
 
 void MenuCommon::RenderMipmapBiasWindow(RenderMenuContext& ctx, ImGuiWindowFlags flags)
@@ -11302,7 +11547,7 @@ void MenuCommon::RenderHudlessResourcesWindow(RenderMenuContext& ctx, ImGuiWindo
 }
 
 // API | GPU | Input, above the tabs
-static void RenderGameInfoRow(State& state, const GpuInformation& primaryGpu)
+static void RenderGameInfoRow(State& state, const GpuInformation& primaryGpu, IFeature* currentFeature)
 {
     // Game name is in the window title
     ScopedCard card;
@@ -11310,7 +11555,7 @@ static void RenderGameInfoRow(State& state, const GpuInformation& primaryGpu)
                               IdentifyGpu::gameUsesDxvk()          ? LOC(UI_DXVK_2)
                               : IdentifyGpu::gameUsesVkd3dProton() ? " (VKD3D)"
                                                                    : "",
-                              primaryGpu.name.c_str(), ApiUpscalerInputName(state.currentInputApiName).c_str());
+                              primaryGpu.name.c_str(), InputApiLabel(state, currentFeature).c_str());
 
     const float avail = ImGui::GetContentRegionAvail().x;
     const float textWidth = ImGui::CalcTextSize(line.c_str()).x;
@@ -11338,6 +11583,9 @@ void MenuCommon::RenderMainMenuWindow(RenderMenuContext& ctx)
     if (!_isVisible)
         return;
 
+    // Overlays keep the regular look
+    ModernTheme::Scope modernScope(modernTheme);
+
     // Check for GPU support once and reuse the result in all menu sections.
     // DXVK might call Vulkan device creation, which would destroy our objects.
     State::Instance().vulkanSkipHooks = true;
@@ -11346,8 +11594,8 @@ void MenuCommon::RenderMainMenuWindow(RenderMenuContext& ctx)
     State::Instance().vulkanSkipHooks = false;
 
     // Overlay font
-    if (config->UseHQFont.value_or_default())
-        ImGui::PushFontSize(std::round(menuResScale * fontSize));
+    if (UsesHQFont())
+        ImGui::PushFontSize(MenuFontSize(menuResScale));
 
     // If overlay is not visible frame needs to be inited
     if (!frameTimesCalculated)
@@ -11377,11 +11625,11 @@ void MenuCommon::RenderMainMenuWindow(RenderMenuContext& ctx)
     ImGuiWindowFlags mainFlags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse |
                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
-    const float menuWidth = std::min(680.0f * menuResScale, io.DisplaySize.x - 20.0f);
+    const float menuWidth = std::min((modernTheme ? 560.0f : 680.0f) * menuResScale, io.DisplaySize.x - 20.0f);
     const float maxMenuHeight = io.DisplaySize.y - 20.0f;
     const float minMenuHeight = std::min(300.0f * menuResScale, maxMenuHeight);
-    const float menuHeight =
-        std::clamp(config->MenuHeight.value_or(815.0f) * menuResScale, minMenuHeight, maxMenuHeight);
+    const float menuHeight = std::clamp(config->MenuHeight.value_or(modernTheme ? 680.0f : 815.0f) * menuResScale,
+                                        minMenuHeight, maxMenuHeight);
 
     ImGui::SetNextWindowSize(ImVec2(menuWidth, menuHeight), ImGuiCond_Always);
     ImGui::SetNextWindowSizeConstraints(ImVec2(menuWidth, minMenuHeight), ImVec2(menuWidth, maxMenuHeight));
@@ -11390,13 +11638,22 @@ void MenuCommon::RenderMainMenuWindow(RenderMenuContext& ctx)
     windowTitle = StrFmt(LOC(UI_s_s_OptiScalerMenu), BuildInfo::ProductName(),
                          state.gameName.empty() ? state.gameExe.c_str() : state.gameName.c_str());
 
-    if (ImGui::Begin(windowTitle.c_str(), NULL, mainFlags))
+    bool menuOpen = true;
+
+    if (ImGui::Begin(windowTitle.c_str(), modernTheme ? &menuOpen : NULL, mainFlags))
     {
+        if (modernTheme)
+        {
+            if (ModernTheme::TitleHelpButton())
+                OpenWiki();
+            ShowTooltip(StrFmt("Open Wiki\n%s", wikiTooltip).c_str());
+        }
+
         // Update and config notices shown above the tabs.
         RenderMainMenuHeaderMessages(ctx);
 
-        // Game name, API, GPU and input, above the tabs.
-        RenderGameInfoRow(state, *ctx.primaryGpu);
+        // API, GPU and input, above the tabs.
+        RenderGameInfoRow(state, *ctx.primaryGpu, ctx.currentFeature);
 
         // Tabs on the left, tab content on the right.
         RenderMainMenuTabs(ctx);
@@ -11454,7 +11711,10 @@ void MenuCommon::RenderMainMenuWindow(RenderMenuContext& ctx)
     RenderMipmapBiasWindow(ctx, flags);
     RenderHudlessResourcesWindow(ctx, flags);
 
-    if (config->UseHQFont.value_or_default())
+    if (!menuOpen)
+        CloseMenu(io);
+
+    if (UsesHQFont())
         ImGui::PopFontSize();
 }
 
@@ -11539,7 +11799,9 @@ bool MenuCommon::RenderMenu()
 
         ApplyThemeStyle();
 
-        style.ScaleAllSizes(ctx.menuResScale);
+        if (!modernTheme)
+            style.ScaleAllSizes(ctx.menuResScale);
+
         style.MouseCursorScale = 1.0f;
         CopyMemory(style.Colors, styleold.Colors, sizeof(style.Colors)); // Restore colors
     }
@@ -11705,6 +11967,11 @@ void MenuCommon::Shutdown()
         ImGui_ImplUwp_Shutdown();
 
     ImGui::DestroyContext();
+
+    // Applied again on the first frame of the next context
+    modernTheme = false;
+    classicFont = nullptr;
+    ModernTheme::ForgetFonts();
 
     // The font was in the destroyed context's atlas
     gOverlayFont = nullptr;
