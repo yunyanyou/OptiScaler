@@ -497,7 +497,9 @@ bool Sl_Inputs::reportResource(const sl::ResourceTag& tag, void* cmdBuffer, uint
 
     if (type == FG_ResourceType::Velocity)
     {
-        if (NeedsUpscalerLowResMV() && (width > state.currentFeature->RenderWidth() || _streamlineMvDilated))
+        const bool widerThanRender =
+            state.currentFeature != nullptr && width > state.currentFeature->RenderWidth();
+        if (NeedsUpscalerLowResMV() && (widerThanRender || _streamlineMvDilated))
         {
             _streamlineMvDilated = true;
             return false;
@@ -567,7 +569,13 @@ void Sl_Inputs::markPresent(uint64_t frameId)
     _lastPresentFrameId = static_cast<uint32_t>(frameId);
 
     if (auto fg = CurrentOutput(); fg != nullptr)
-        fg->SetFrameCount(frameId);
+    {
+        // When upscaler low-res MVs drive XeFG/FlipMeter alongside Streamline, UE/Streamline's
+        // ePresentStart token can lead StartNewFrame()'s count before Present()/Dispatch() runs.
+        // Advancing _frameCount there desynchronizes XeFG frameIds and skips clearing slots.
+        if (!ShouldUseUpscalerLowResMV() || fg->FrameCount() == 0)
+            fg->SetFrameCount(frameId);
+    }
 }
 
 bool Sl_Inputs::NeedsUpscalerLowResMV() const
@@ -577,8 +585,14 @@ bool Sl_Inputs::NeedsUpscalerLowResMV() const
         state.activeFgOutput == FGOutput::XeFG ||
         (state.activeFgOutput == FGOutput::FlipMeter && Nvngx_FG::ActiveType() != FGNvngxReplacement::FFX);
 
-    return state.activeFgInput == FGInput::DLSSG && needsMatchedMv && state.currentFeature != nullptr &&
-           state.currentFeature->LowResMV();
+    if (state.activeFgInput != FGInput::DLSSG || !needsMatchedMv)
+        return false;
+
+    if (state.currentFeature != nullptr)
+        return state.currentFeature->LowResMV();
+
+    // Keep dilated Streamline MVs suppressed while ChangeFeature swaps upscaler instances.
+    return _streamlineMvDilated.load();
 }
 
 bool Sl_Inputs::ShouldUseUpscalerLowResMV() const
@@ -593,14 +607,15 @@ void Sl_Inputs::EnsureFrameStartedForUpscaler(IFGFeature* fg)
 
     std::scoped_lock lock(_frameBoundaryMutex);
 
-    if (_isFrameFinished && _currentFrameId != 0)
+    const bool presentMarked = _isFrameFinished && _lastPresentFrameId == _currentFrameId;
+    const bool fgDispatched = fg->IsActive() && !fg->IsPaused() && fg->IsDispatched();
+
+    if ((_isFrameFinished || presentMarked || fgDispatched) && _currentFrameId != 0 && !_startedWithoutFrameId)
     {
         _isFrameFinished = false;
         _startedWithoutFrameId = true;
 
         fg->StartNewFrame();
         _currentIndex = fg->GetIndex();
-        _currentFrameId++;
-        _frameIdIndex[_currentIndex] = _currentFrameId;
     }
 }
