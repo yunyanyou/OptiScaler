@@ -464,8 +464,10 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
     if (!frameCopied)
         LOG_ERROR("Interop copy failed, presenting without the new frame");
 
-    const bool fgHookedPresenter =
-        State::Instance().currentFGSwapchain == _fgSwapChain && !FGHooks::IsDx12InteropPresentSC(_fgSwapChain);
+    // Only skip the wrapper overlay when FG's real swapchain is actually wrapped (fgPresentQueue recorded).
+    // When an FG plugin/runtime creates its swapchain outside our factory hooks, WrappedIDXGISwapChain4 never wraps it.
+    const bool fgHookedPresenter = State::Instance().currentFGSwapchain == _fgSwapChain &&
+                                   !FGHooks::IsDx12InteropPresentSC(_fgSwapChain) && FGHooks::HasFGPresentQueue();
 
     // The game-facing DX11 swapchain is never presented in this wrapper.
     // For a plain external DX12 presenter, draw Opti's overlay here.

@@ -24,6 +24,7 @@ class FGHooks
     static void SetDx12InteropPresentSC(IDXGISwapChain* pSwapChain, HWND hWnd);
     static void ClearDx12InteropPresentSC(IUnknown* pSwapChain);
     static bool IsDx12InteropPresentSC(IUnknown* pSwapChain);
+    static bool HasFGPresentQueue();
 
     // True while FG runs on another window, this window gets no FG and leaves the current swapchain state alone
     static bool IsOtherWindowThanFG(HWND hwnd);

@@ -893,6 +893,8 @@ bool FGHooks::IsDx12InteropPresentSC(IUnknown* pSwapChain)
     return pSwapChain != nullptr && pSwapChain == _dx12InteropPresentSC;
 }
 
+bool FGHooks::HasFGPresentQueue() { return fgPresentQueue != nullptr; }
+
 void FGHooks::HookFGSwapchain(IDXGISwapChain* pSwapChain)
 {
     if (o_FGSCPresent != nullptr || pSwapChain == nullptr)

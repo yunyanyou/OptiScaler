@@ -173,10 +173,15 @@ static HRESULT hkD3D11On12CreateDevice(IUnknown* pDevice, UINT Flags, const D3D_
     if (ppCommandQueues && NumQueues > 0)
         copyCommandQueues.assign(ppCommandQueues, ppCommandQueues + NumQueues);
 
+    // In Dx11wDx12 without a tracked FG present queue, currentCommandQueue is the interop copy queue,
+    // not the FG presenter queue RTSS is creating D3D11On12 against.
+    const bool interopWithoutFgPresentQueue =
+        State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 && !FGHooks::HasFGPresentQueue();
+
     // Assuming RTSS is creating a D3D11on12 device, not sure why but sometimes RTSS tries to create
     // it's D3D11on12 device with old CommandQueue which results crash
     // I am changing it's CommandQueue with current swapchain's command queue
-    if (State::Instance().currentCommandQueue != nullptr && !copyCommandQueues.empty() &&
+    if (!interopWithoutFgPresentQueue && State::Instance().currentCommandQueue != nullptr && !copyCommandQueues.empty() &&
         copyCommandQueues[0] != State::Instance().currentCommandQueue &&
         GetModuleHandle(L"RTSSHooks64.dll") != nullptr && pDevice == State::Instance().currentD3D12Device)
     {
