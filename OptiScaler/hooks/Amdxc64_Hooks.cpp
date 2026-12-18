@@ -400,29 +400,49 @@ void Amdxc64Hooks::HookFlipMeterSwapchain(IDXGISwapChain* swapchain)
     static std::mutex installMutex;
     std::scoped_lock lock(installMutex);
 
-    if (swapchain == nullptr || o_FlipMeterSCPresent != nullptr)
+    if (swapchain == nullptr)
         return;
 
     auto vtable = *(void***) swapchain;
-    o_FlipMeterSCPresent = (PFN_FlipMeterSCPresent) vtable[8];
-    o_FlipMeterSCPresent1 = (PFN_FlipMeterSCPresent1) vtable[22];
+    if (vtable == nullptr)
+        return;
 
-    DetourTransactionBegin();
-    DetourUpdateThread(GetCurrentThread());
-
-    if (o_FlipMeterSCPresent != nullptr)
-        DetourAttach(&(PVOID&) o_FlipMeterSCPresent, hkFlipMeterSCPresent);
-
-    if (o_FlipMeterSCPresent1 != nullptr)
-        DetourAttach(&(PVOID&) o_FlipMeterSCPresent1, hkFlipMeterSCPresent1);
-
-    auto detourResult = DetourTransactionCommit();
-    if (detourResult != NO_ERROR)
+    // Patch the swapchain's COM vtable slots rather than detouring dxgi!CDXGISwapChain::Present*,
+    // because RTSSHooks64 unhooks/rehooks dxgi code bytes each frame and can wipe inline detours.
+    if (vtable[8] != (void*) hkFlipMeterSCPresent)
     {
-        LOG_ERROR("Failed to hook flip meter swapchain Present: {:X}", detourResult);
-        o_FlipMeterSCPresent = nullptr;
-        o_FlipMeterSCPresent1 = nullptr;
+        o_FlipMeterSCPresent = (PFN_FlipMeterSCPresent) vtable[8];
+        DWORD oldProtect = 0;
+        if (VirtualProtect(&vtable[8], sizeof(void*), PAGE_READWRITE, &oldProtect))
+        {
+            vtable[8] = (void*) hkFlipMeterSCPresent;
+            VirtualProtect(&vtable[8], sizeof(void*), oldProtect, &oldProtect);
+        }
+        else
+        {
+            LOG_ERROR("Failed to unprotect flip meter swapchain Present slot: {:X}", GetLastError());
+            o_FlipMeterSCPresent = nullptr;
+        }
     }
+
+    if (vtable[22] != (void*) hkFlipMeterSCPresent1)
+    {
+        o_FlipMeterSCPresent1 = (PFN_FlipMeterSCPresent1) vtable[22];
+        DWORD oldProtect = 0;
+        if (VirtualProtect(&vtable[22], sizeof(void*), PAGE_READWRITE, &oldProtect))
+        {
+            vtable[22] = (void*) hkFlipMeterSCPresent1;
+            VirtualProtect(&vtable[22], sizeof(void*), oldProtect, &oldProtect);
+        }
+        else
+        {
+            LOG_ERROR("Failed to unprotect flip meter swapchain Present1 slot: {:X}", GetLastError());
+            o_FlipMeterSCPresent1 = nullptr;
+        }
+    }
+
+    LOG_INFO("Hooked flip meter swapchain {:X}: vtable {:X}, Present {:X}, Present1 {:X}", (size_t) swapchain,
+             (size_t) vtable, (size_t) o_FlipMeterSCPresent, (size_t) o_FlipMeterSCPresent1);
 }
 
 static thread_local bool _inFlipMeterPresent = false;
@@ -433,6 +453,10 @@ HRESULT STDMETHODCALLTYPE Amdxc64Hooks::hkFlipMeterSCPresent(IDXGISwapChain* Thi
         (Flags & DXGI_PRESENT_TEST) == 0 && State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 &&
         !FGHooks::HasFGPresentQueue())
     {
+        static std::atomic<bool> loggedFirst { false };
+        if (!loggedFirst.exchange(true, std::memory_order_relaxed))
+            LOG_INFO("Flip meter swapchain Present active on {:X}", (size_t) This);
+
         _inFlipMeterPresent = true;
         MenuCommon::FGOutputPresent();
         const HRESULT result = o_FlipMeterSCPresent(This, SyncInterval, Flags);
@@ -451,6 +475,10 @@ HRESULT STDMETHODCALLTYPE Amdxc64Hooks::hkFlipMeterSCPresent1(IDXGISwapChain1* T
         (Flags & DXGI_PRESENT_TEST) == 0 && State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 &&
         !FGHooks::HasFGPresentQueue())
     {
+        static std::atomic<bool> loggedFirst { false };
+        if (!loggedFirst.exchange(true, std::memory_order_relaxed))
+            LOG_INFO("Flip meter swapchain Present1 active on {:X}", (size_t) This);
+
         _inFlipMeterPresent = true;
         MenuCommon::FGOutputPresent();
         const HRESULT result = o_FlipMeterSCPresent1(This, SyncInterval, Flags, pPresentParameters);
@@ -499,16 +527,18 @@ HRESULT STDMETHODCALLTYPE Amdxc64Hooks::hkFactoryCreateInterface(IAmdExtD3DFacto
 
             IDXGISwapChain* sc = nullptr;
             if (pOuter != nullptr && SUCCEEDED(pOuter->QueryInterface(IID_PPV_ARGS(&sc))) && sc != nullptr)
-            {
                 sc->Release();
-                HookFlipMeterSwapchain(sc);
+
+            {
+                std::scoped_lock lock(flipMeterMutex);
+                flipMeter = (IAmdExtFlipMeter*) *ppvObject;
+                flipMeterSwapchain.store(sc, std::memory_order_release);
+                flipMeterRequested.reset();
+                State::Instance().amdFlipMeterCreated = true;
             }
 
-            std::scoped_lock lock(flipMeterMutex);
-            flipMeter = (IAmdExtFlipMeter*) *ppvObject;
-            flipMeterSwapchain.store(sc, std::memory_order_release);
-            flipMeterRequested.reset();
-            State::Instance().amdFlipMeterCreated = true;
+            if (sc != nullptr)
+                HookFlipMeterSwapchain(sc);
         }
     }
 

@@ -478,6 +478,9 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
         !FGHooks::IsDx12InteropPresentSC(_fgSwapChain) && _fg != nullptr && _fg->IsActive() && !_fg->IsPaused();
     MenuCommon::FGOutputPresents(fgActiveUnwrappedOutput);
 
+    if (fgActiveUnwrappedOutput)
+        State::Instance().gameFrameRate.Present(Util::MillisecondsNow());
+
     // The game-facing DX11 swapchain is never presented in this wrapper.
     // For a plain external DX12 presenter, draw Opti's overlay here.
     // For a real FG swapchain, FGHooks::FGPresent/LocalPresent owns overlay/present-side work;
