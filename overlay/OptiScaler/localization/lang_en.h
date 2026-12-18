@@ -1761,4 +1761,6 @@ inline void InitEnglishTable(std::unordered_map<int, const char*>& table) {
     table[static_cast<int>(LK::UI_Tab_Status)] = "Status";
     table[static_cast<int>(LK::UI_LatencyFleX_1)] = "LatencyFleX 1";
     table[static_cast<int>(LK::UI_LatencyFleX_1_mode)] = "LatencyFleX 1 mode";
+    table[static_cast<int>(LK::UI_Auto_dx)] = "Auto (%dx)";
+    table[static_cast<int>(LK::UI_Open_Wiki_n_s)] = "Open Wiki\n%s";
 }
