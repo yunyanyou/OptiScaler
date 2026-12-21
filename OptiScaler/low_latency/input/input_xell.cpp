@@ -555,9 +555,70 @@ XELL_EXPORT xell_result_t xellD3D12CreateContext(ID3D12Device* device, xell_cont
     return InputXeLL::D3D12CreateContext(device, (InputXeLL::xell_input_handle_t*) out_context);
 }
 
+static bool InspectXeLLHandle(const void* ctx, uint32_t* outMagic, void** outImpl, void** outVtable,
+                              void** outSlot15)
+{
+    *outMagic = 0;
+    *outImpl = nullptr;
+    *outVtable = nullptr;
+    *outSlot15 = nullptr;
+
+    if (ctx == nullptr)
+        return false;
+
+    __try
+    {
+        *outMagic = *static_cast<const uint32_t*>(ctx);
+        void* impl = *(static_cast<void* const*>(ctx) + 1);
+        *outImpl = impl;
+        if (impl == nullptr)
+            return false;
+
+        void* vtable = *static_cast<void* const*>(impl);
+        *outVtable = vtable;
+        if (vtable == nullptr)
+            return false;
+
+        *outSlot15 = static_cast<void* const*>(vtable)[15];
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
 XELL_EXPORT xell_result_t xellD3D12SetAppQueue(xell_context_handle_t context, ID3D12CommandQueue* appQueue)
 {
-    FORWARD_FOREIGN(xellD3D12SetAppQueue, context, appQueue);
+    const bool isForeign = IsForeign(context);
+    void* realTarget = isForeign ? (void*) context
+                                 : (context != nullptr ? ((InputXeLL::xell_input_handle_t) context)->real : nullptr);
+
+    if (realTarget != nullptr)
+    {
+        uint32_t magic = 0;
+        void* impl = nullptr;
+        void* vtable = nullptr;
+        void* slot15 = nullptr;
+        const bool readable = InspectXeLLHandle(realTarget, &magic, &impl, &vtable, &slot15);
+
+        if (!readable || magic != 0x47466558u || impl == nullptr || vtable == nullptr || slot15 == nullptr)
+        {
+            static std::atomic<uint32_t> guardedCount { 0 };
+            if (guardedCount.fetch_add(1, std::memory_order_relaxed) < 16)
+            {
+                LOG_ERROR("xellD3D12SetAppQueue guarded invalid handle: ctx={:p} target={:p} isForeign={} readable={} "
+                          "magic=0x{:08X} impl={:p} vtable={:p} slot15={:p} appQueue={:p} caller={}",
+                          (void*) context, realTarget, isForeign, readable, magic, impl, vtable, slot15, (void*) appQueue,
+                          Util::WhoIsTheCaller(_ReturnAddress()));
+            }
+            return XELL_RESULT_ERROR_INVALID_CONTEXT;
+        }
+    }
+
+    if (isForeign)
+        return CallForeign<decltype(&xellD3D12SetAppQueue)>("xellD3D12SetAppQueue", context, appQueue);
+
     return InputXeLL::D3D12SetAppQueue((InputXeLL::xell_input_handle_t) context, appQueue);
 }
 

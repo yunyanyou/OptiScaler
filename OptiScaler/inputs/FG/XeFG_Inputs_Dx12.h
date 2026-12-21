@@ -157,7 +157,15 @@ class XeFGInputs
     static BOOL CALLBACK RedirectExport(PVOID library, ULONG, LPCSTR name, PVOID target);
     static bool Redirect(HMODULE from, HMODULE to);
 
+    inline static thread_local uint32_t _optiCallDepth = 0;
+
   public:
+    struct ScopedOptiCall
+    {
+        ScopedOptiCall() { ++_optiCallDepth; }
+        ~ScopedOptiCall() { --_optiCallDepth; }
+    };
+
     static void Hook(HMODULE libxessFg);
 
     // Depth and motion vectors from the upscaler for frames the game doesn't tag them (Cyberpunk 2077 with DLSS)

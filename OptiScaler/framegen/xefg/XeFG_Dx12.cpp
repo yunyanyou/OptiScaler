@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "XeFG_Dx12.h"
 
+#include <inputs/FG/XeFG_Inputs_Dx12.h>
 #include <hudfix/Hudfix_Dx11.h>
 #include <hudfix/Hudfix_Dx12.h>
 
@@ -113,7 +114,10 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
         if (auto xellContext = InputCommon::acquire_xefg_xell(device); xellContext != nullptr)
         {
             xellAcquired = true;
-            result = XeFGProxy::SetLatencyReduction()(_swapChainContext, xellContext);
+            {
+                XeFGInputs::ScopedOptiCall optiCall;
+                result = XeFGProxy::SetLatencyReduction()(_swapChainContext, xellContext);
+            }
 
             if (result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
             {
@@ -576,7 +580,11 @@ void XeFG_Dx12::Activate()
         (IsLowResMV() || nativeAA || (State::Instance().gameQuirks & GameQuirk::ForceFGRenderSizeMVs) ||
          Config::Instance()->FGXeFGIgnoreInitChecks.value_or_default()))
     {
-        auto result = XeFGProxy::SetEnabled()(_swapChainContext, true);
+        xefg_swapchain_result_t result;
+        {
+            XeFGInputs::ScopedOptiCall optiCall;
+            result = XeFGProxy::SetEnabled()(_swapChainContext, true);
+        }
 
         if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS)
         {
@@ -618,6 +626,7 @@ void XeFG_Dx12::Deactivate()
 
         if (_swapChainContext != nullptr)
         {
+            XeFGInputs::ScopedOptiCall optiCall;
             result = XeFGProxy::SetEnabled()(_swapChainContext, false);
             if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS)
                 _isActive = false;
@@ -996,7 +1005,11 @@ void XeFG_Dx12::SetGenerationOff(bool off)
 #endif // !DONT_USE_XMX
 
     // Only frame generation: OptiScaler's FG stays active and keeps dispatching, XeFG keeps its count
-    const auto result = XeFGProxy::SetEnabled()(_swapChainContext, !off);
+    xefg_swapchain_result_t result;
+    {
+        XeFGInputs::ScopedOptiCall optiCall;
+        result = XeFGProxy::SetEnabled()(_swapChainContext, !off);
+    }
 
     if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS)
         _generationOff = off;

@@ -663,7 +663,8 @@ template <size_t N> bool XeFGInputs::Attach(HMODULE module, HookEntry (&hooks)[N
 // XeFG reads the XeLL context directly, it needs the real one behind it
 xefg_swapchain_result_t XeFGInputs::GameSetLatencyReduction(xefg_swapchain_handle_t hSwapChain, void* hXeLLContext)
 {
-    if (!FromOptiScaler(_ReturnAddress()))
+    // A third-party overlay hook (e.g. GamePP GPP64.dll) breaks _ReturnAddress() caller detection
+    if (_optiCallDepth == 0 && !FromOptiScaler(_ReturnAddress()))
         InputXeLL::AttachXeFG(hXeLLContext);
 
     return ((decltype(&xefgSwapChainSetLatencyReduction)) _nativeHooks[0].target)(hSwapChain, hXeLLContext);
@@ -674,7 +675,7 @@ xefg_swapchain_result_t XeFGInputs::GameSetEnabled(xefg_swapchain_handle_t hSwap
 {
     auto result = ((decltype(&xefgSwapChainSetEnabled)) _nativeHooks[1].target)(hSwapChain, enable);
 
-    if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS && !FromOptiScaler(_ReturnAddress()))
+    if (_optiCallDepth == 0 && result == XEFG_SWAPCHAIN_RESULT_SUCCESS && !FromOptiScaler(_ReturnAddress()))
         InputXeLL::SetXeFGEnabled(enable != 0);
 
     return result;
