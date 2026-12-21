@@ -260,6 +260,25 @@ enum class LowLatencyMode : uint32_t
     _
 };
 
+// Overlap of the frame generation with the game's next frame (framegen/overlap/), where the game's next frame may start
+enum class FGOverlapMode : uint32_t
+{
+    Off,
+    AfterFirstFrame, // after the first generated frame of the set
+    AfterCapture,    // after the capture of the set's inputs
+};
+
+template <> struct EnumConfig<FGOverlapMode>
+{
+    static constexpr auto default_value = FGOverlapMode::Off;
+
+    static constexpr std::pair<FGOverlapMode, std::string_view> mapping[] = {
+        { FGOverlapMode::Off, "off" },
+        { FGOverlapMode::AfterFirstFrame, "afterfirstframe" },
+        { FGOverlapMode::AfterCapture, "aftercapture" },
+    };
+};
+
 // What fills the parts of the screen that nothing else covers, the values are the shaders' EdgeMode
 enum class ReprojectionFill : uint32_t
 {
@@ -720,7 +739,7 @@ class Config
     CustomOptional<std::wstring, NoDefault> PluginPath;
     CustomOptional<bool> LoadSpecialK { false };
     CustomOptional<bool> LoadReShade { false };
-    CustomOptional<bool> LoadAsiPlugins { false };
+    CustomOptional<bool> LoadAsiPlugins { true };
     CustomOptional<int> LateAsiPluginsDelay { 30 };
 
     // Frame Generation
@@ -744,6 +763,12 @@ class Config
     CustomOptional<float> FGHudCutoff { 0.0f };
     CustomOptional<FrameTimeSource> FTInput { FrameTimeSource::Input };
     CustomOptional<bool> FGReprojectionEnabled { false }; // WIP Not saved or loaded
+
+    // FG overlap, D3D12 with DLSSG via Nvngx as FG Input, or the DLSSG or Flip Meter output. Vulkan with the DLSSG
+    // output: anything but Off is DLSSGQueueParallelismMode::eBlockNoClientQueues
+    CustomOptional<FGOverlapMode> FGOverlap { FGOverlapMode::Off };
+    // Most generated frames of a set the game's next frame runs beside, 0 = no limit
+    CustomOptional<int> FGOverlapMaxFrames { 3 };
 
     // OptiFG
     // Unset (auto) follows the game's DLSSG state when FG Input is DLSSG, use IsFGEnabled() to read
@@ -863,6 +888,8 @@ class Config
     // https://github.com/artur-graniszewski/dlss-enabler-main/blob/a92464d468eb0d91ae17befa66c6bf6229f20b9f/Utils/DlssgProxy.cpp#L1033
     CustomOptional<uint32_t> NvngxFGDispatchFlags { 0x10000000 }; // IGNORE_UI_TEXTURE
     CustomOptional<bool> NvngxFGShowDebug { false };
+    // Create the game's DX12 swapchain through Streamline when using FGInput=NvngxFG, auto = per-game quirk
+    CustomOptional<bool, NoDefault> NvngxFGUpgradeSwapchain;
 
     // fakenvapi
     CustomOptional<bool, SoftDefault> UseFakenvapi { true };
