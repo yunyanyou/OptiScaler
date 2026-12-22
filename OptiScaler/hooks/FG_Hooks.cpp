@@ -896,6 +896,78 @@ bool FGHooks::IsDx12InteropPresentSC(IUnknown* pSwapChain)
     return pSwapChain != nullptr && pSwapChain == _dx12InteropPresentSC;
 }
 
+__declspec(noinline) static std::string DescribeCodeAddress(const void* addr)
+{
+    if (addr == nullptr)
+        return "null";
+
+    char buf[MAX_PATH + 32] {};
+    HMODULE mod = nullptr;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(addr), &mod) &&
+        mod != nullptr)
+    {
+        char path[MAX_PATH] {};
+        DWORD len = GetModuleFileNameA(mod, path, MAX_PATH);
+        std::string_view sv(path, len);
+        auto slash = sv.find_last_of("\\/");
+        std::string_view name = (slash == std::string_view::npos ? sv : sv.substr(slash + 1));
+        auto offset = reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(mod);
+        std::snprintf(buf, sizeof(buf), "%.*s+0x%llX", static_cast<int>(name.size()), name.data(),
+                      static_cast<unsigned long long>(offset));
+        return buf;
+    }
+
+    std::snprintf(buf, sizeof(buf), "0x%llX", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(addr)));
+    return buf;
+}
+
+__declspec(noinline) static bool AttachFGSwapchainMethod(const char* name, void** vtable, size_t index, PVOID* origOut, PVOID detour)
+{
+    PVOID rawTarget = vtable[index];
+    if (rawTarget == nullptr || rawTarget == detour)
+    {
+        *origOut = nullptr;
+        return false;
+    }
+
+    *origOut = rawTarget;
+
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+    LONG attachErr = DetourAttach(origOut, detour);
+    LONG commitErr = (attachErr == NO_ERROR) ? DetourTransactionCommit() : attachErr;
+
+    if (commitErr == NO_ERROR)
+        return true;
+
+    if (attachErr != NO_ERROR)
+        DetourTransactionAbort();
+
+    const std::string targetDesc = DescribeCodeAddress(rawTarget);
+    LOG_WARN("HookFGSwapchain: Detour failed for {} (slot {}, {}): {:X} (attach={:X}); falling back to vtable patch",
+             name, index, targetDesc, commitErr, attachErr);
+
+    *origOut = rawTarget;
+
+    DWORD oldProtect = 0;
+    if (!VirtualProtect(&vtable[index], sizeof(PVOID), PAGE_READWRITE, &oldProtect))
+    {
+        LOG_ERROR("HookFGSwapchain: VTable VirtualProtect failed for {} (slot {}, {}): {}", name, index, targetDesc,
+                  GetLastError());
+        *origOut = nullptr;
+        return false;
+    }
+
+    InterlockedExchangePointer(&vtable[index], detour);
+
+    DWORD unused = 0;
+    VirtualProtect(&vtable[index], sizeof(PVOID), oldProtect, &unused);
+
+    LOG_INFO("HookFGSwapchain: VTable patched {} (slot {}, {})", name, index, targetDesc);
+    return true;
+}
+
 void FGHooks::HookFGSwapchain(IDXGISwapChain* pSwapChain)
 {
     if (o_FGSCPresent != nullptr || pSwapChain == nullptr)
@@ -903,77 +975,53 @@ void FGHooks::HookFGSwapchain(IDXGISwapChain* pSwapChain)
 
     void** pFactoryVTable = *reinterpret_cast<void***>(pSwapChain);
 
-    o_FGRelease = (PFN_Release) pFactoryVTable[2];
-    o_FGSCPresent = (PFN_Present) pFactoryVTable[8];
-    o_FGSCSetFullscreenState = (PFN_SetFullscreenState) pFactoryVTable[10];
-    o_FGSCGetFullscreenState = (PFN_GetFullscreenState) pFactoryVTable[11];
-    o_FGSCResizeBuffers = (PFN_ResizeBuffers) pFactoryVTable[13];
-    o_FGSCResizeTarget = (PFN_ResizeTarget) pFactoryVTable[14];
-    o_FGSCGetFullscreenDesc = (PFN_GetFullscreenDesc) pFactoryVTable[19];
-    o_FGSCPresent1 = (PFN_Present1) pFactoryVTable[22];
-    o_FGSCGetFrameLatencyWaitableObject = (PFN_GetFrameLatencyWaitableObject) pFactoryVTable[33];
-    o_FGSCResizeBuffers1 = (PFN_ResizeBuffers1) pFactoryVTable[39];
-
-    if (o_FGSCPresent != nullptr)
+    if (pFactoryVTable[8] != nullptr)
     {
         LOG_INFO("Hooking FG SwapChain present");
-        LOG_TRACE("FGRelease: {:X}", (size_t) o_FGRelease);
-        LOG_TRACE("FGSCPresent: {:X}", (size_t) o_FGSCPresent);
-        LOG_TRACE("FGSCSetFullscreenState: {:X}", (size_t) o_FGSCSetFullscreenState);
-        LOG_TRACE("FGSCGetFullscreenState: {:X}", (size_t) o_FGSCGetFullscreenState);
-        LOG_TRACE("FGSCResizeBuffers: {:X}", (size_t) o_FGSCResizeBuffers);
-        LOG_TRACE("FGSCResizeTarget: {:X}", (size_t) o_FGSCResizeTarget);
-        LOG_TRACE("FGSCGetFullscreenDesc: {:X}", (size_t) o_FGSCGetFullscreenDesc);
-        LOG_TRACE("FGSCPresent1: {:X}", (size_t) o_FGSCPresent1);
-        LOG_TRACE("FGSCResizeBuffers1: {:X}", (size_t) o_FGSCResizeBuffers1);
-        LOG_TRACE("FGSCGetFrameLatencyWaitableObject: {:X}", (size_t) o_FGSCGetFrameLatencyWaitableObject);
+        LOG_TRACE("FGRelease: {:X}", (size_t) pFactoryVTable[2]);
+        LOG_TRACE("FGSCPresent: {:X}", (size_t) pFactoryVTable[8]);
+        LOG_TRACE("FGSCSetFullscreenState: {:X}", (size_t) pFactoryVTable[10]);
+        LOG_TRACE("FGSCGetFullscreenState: {:X}", (size_t) pFactoryVTable[11]);
+        LOG_TRACE("FGSCResizeBuffers: {:X}", (size_t) pFactoryVTable[13]);
+        LOG_TRACE("FGSCResizeTarget: {:X}", (size_t) pFactoryVTable[14]);
+        LOG_TRACE("FGSCGetFullscreenDesc: {:X}", (size_t) pFactoryVTable[19]);
+        LOG_TRACE("FGSCPresent1: {:X}", (size_t) pFactoryVTable[22]);
+        LOG_TRACE("FGSCResizeBuffers1: {:X}", (size_t) pFactoryVTable[39]);
+        LOG_TRACE("FGSCGetFrameLatencyWaitableObject: {:X}", (size_t) pFactoryVTable[33]);
 
-        DetourTransactionBegin();
-        DetourUpdateThread(GetCurrentThread());
+        AttachFGSwapchainMethod("Release", pFactoryVTable, 2, &(PVOID&) o_FGRelease, hkFGRelease);
+        AttachFGSwapchainMethod("Present", pFactoryVTable, 8, &(PVOID&) o_FGSCPresent, hkFGPresent);
+        AttachFGSwapchainMethod("ResizeTarget", pFactoryVTable, 14, &(PVOID&) o_FGSCResizeTarget, hkResizeTarget);
+        AttachFGSwapchainMethod("ResizeBuffers", pFactoryVTable, 13, &(PVOID&) o_FGSCResizeBuffers, hkResizeBuffers);
+        AttachFGSwapchainMethod("SetFullscreenState", pFactoryVTable, 10, &(PVOID&) o_FGSCSetFullscreenState,
+                                hkSetFullscreenState);
 
-        DetourAttach(&(PVOID&) o_FGRelease, hkFGRelease);
-        DetourAttach(&(PVOID&) o_FGSCPresent, hkFGPresent);
-        DetourAttach(&(PVOID&) o_FGSCResizeTarget, hkResizeTarget);
-        DetourAttach(&(PVOID&) o_FGSCResizeBuffers, hkResizeBuffers);
-        DetourAttach(&(PVOID&) o_FGSCSetFullscreenState, hkSetFullscreenState);
+        if (pFactoryVTable[22] != nullptr)
+            AttachFGSwapchainMethod("Present1", pFactoryVTable, 22, &(PVOID&) o_FGSCPresent1, hkFGPresent1);
 
-        if (o_FGSCPresent1 != nullptr)
-            DetourAttach(&(PVOID&) o_FGSCPresent1, hkFGPresent1);
-
-        if (o_FGSCResizeBuffers1 != nullptr)
-            DetourAttach(&(PVOID&) o_FGSCResizeBuffers1, hkResizeBuffers1);
+        if (pFactoryVTable[39] != nullptr)
+            AttachFGSwapchainMethod("ResizeBuffers1", pFactoryVTable, 39, &(PVOID&) o_FGSCResizeBuffers1,
+                                    hkResizeBuffers1);
 
         if (State::Instance().activeFgOutput == FGOutput::XeFG)
         {
-            if (o_FGSCGetFullscreenState != nullptr)
-                DetourAttach(&(PVOID&) o_FGSCGetFullscreenState, hkGetFullscreenState);
+            if (pFactoryVTable[11] != nullptr)
+                AttachFGSwapchainMethod("GetFullscreenState", pFactoryVTable, 11, &(PVOID&) o_FGSCGetFullscreenState,
+                                        hkGetFullscreenState);
 
-            if (o_FGSCGetFullscreenDesc != nullptr)
-                DetourAttach(&(PVOID&) o_FGSCGetFullscreenDesc, hkGetFullscreenDesc);
+            if (pFactoryVTable[19] != nullptr)
+                AttachFGSwapchainMethod("GetFullscreenDesc", pFactoryVTable, 19, &(PVOID&) o_FGSCGetFullscreenDesc,
+                                        hkGetFullscreenDesc);
 
             if ((Config::Instance()->SimulateWaitableObject.value_or_default() ||
                  (State::Instance().gameEngine == GameEngineType::Unity &&
                   State::Instance().activeFgOutput == FGOutput::XeFG)) &&
-                o_FGSCGetFrameLatencyWaitableObject != nullptr)
+                pFactoryVTable[33] != nullptr)
             {
-                DetourAttach(&(PVOID&) o_FGSCGetFrameLatencyWaitableObject, hkGetFrameLatencyWaitableObject);
+                AttachFGSwapchainMethod("GetFrameLatencyWaitableObject", pFactoryVTable, 33,
+                                        &(PVOID&) o_FGSCGetFrameLatencyWaitableObject,
+                                        hkGetFrameLatencyWaitableObject);
             }
-        }
-
-        auto detourResult = DetourTransactionCommit();
-        if (detourResult != NO_ERROR)
-        {
-            LOG_ERROR("Failed to attach detour: {:X}", detourResult);
-            o_FGRelease = nullptr;
-            o_FGSCPresent = nullptr;
-            o_FGSCSetFullscreenState = nullptr;
-            o_FGSCGetFullscreenState = nullptr;
-            o_FGSCResizeBuffers = nullptr;
-            o_FGSCResizeTarget = nullptr;
-            o_FGSCGetFullscreenDesc = nullptr;
-            o_FGSCPresent1 = nullptr;
-            o_FGSCResizeBuffers1 = nullptr;
-            o_FGSCGetFrameLatencyWaitableObject = nullptr;
         }
     }
 }
