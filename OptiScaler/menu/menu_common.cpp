@@ -2272,13 +2272,19 @@ void MenuCommon::ApplyThemeStyle()
     auto conf = Config::Instance();
     bool lightTheme = conf->Theme.value_or_default() == MenuTheme::Light;
 
-    style.WindowRounding = conf->MenuRounding.value_or_default();
-    style.ChildRounding = 2.0f;
-    style.FrameRounding = 2.0f;
-    style.PopupRounding = 2.0f;
-    style.ScrollbarRounding = 2.0f;
-    style.GrabRounding = 2.0f;
-    style.TabRounding = 2.0f;
+    auto Clamp01 = [](float v) { return std::max(0.0f, std::min(v, 1.0f)); };
+
+    const float windowRounding = conf->MenuRounding.value_or_default();
+    const float innerRounding = std::max(2.0f, std::min(windowRounding * 0.65f, 8.0f));
+    const float popupRounding = std::max(2.0f, std::min(windowRounding * 0.85f, 10.0f));
+
+    style.WindowRounding = windowRounding;
+    style.ChildRounding = innerRounding;
+    style.FrameRounding = innerRounding;
+    style.PopupRounding = popupRounding;
+    style.ScrollbarRounding = std::max(2.0f, std::min(windowRounding, 10.0f));
+    style.GrabRounding = innerRounding;
+    style.TabRounding = innerRounding;
 
     style.WindowBorderSize = 1.0f;
     style.PopupBorderSize = 1.0f;
@@ -2286,10 +2292,8 @@ void MenuCommon::ApplyThemeStyle()
     style.FrameBorderSize = lightTheme ? 1.0f : 0.0f;
     style.TabBorderSize = lightTheme ? 1.0f : 0.0f;
 
-    style.ScrollbarSize = 10.0f;
+    style.ScrollbarSize = 8.0f;
     style.GrabMinSize = 10.0f;
-
-    auto Clamp01 = [](float v) { return std::max(0.0f, std::min(v, 1.0f)); };
 
     auto Mix = [](const ImVec4& a, const ImVec4& b, float t, float alpha = 1.0f)
     { return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, alpha); };
@@ -2390,36 +2394,44 @@ void MenuCommon::ApplyThemeStyle()
 
     ImVec4* c = ImGui::GetStyle().Colors;
 
-    float minAlpha = Config::Instance()->MenuBGColorA.value_or_default() >= 0.5f
-                         ? Config::Instance()->MenuBGColorA.value_or_default()
-                         : 0.5f;
+    const float bgAlpha = conf->MenuBGColorA.value_or_default();
+    const bool glassMode = !lightTheme && bgAlpha < 0.98f;
+    float minAlpha = bgAlpha >= 0.5f ? bgAlpha : 0.5f;
+
+    const ImVec4 glassBorder = ImVec4(1.00f, 0.96f, 0.94f, 0.12f);
+    const ImVec4 glassSeparator = ImVec4(1.00f, 0.96f, 0.94f, 0.10f);
 
     c[ImGuiCol_Text] = textPrimary;
     c[ImGuiCol_TextDisabled] = textDim;
     c[ImGuiCol_TextLink] = AccentReadable();
 
     // MenuBGColor only.
-    c[ImGuiCol_WindowBg] = BgTint(bgDark, 1.00f, Config::Instance()->MenuBGColorA.value_or_default());
-    c[ImGuiCol_ChildBg] = BgTint(bgMid, 1.10f, minAlpha + 0.1f);
-    c[ImGuiCol_PopupBg] =
-        lightTheme ? BgTint(bgLight, 0.90f) : BgTint(ImVec4(0.09f, 0.10f, 0.13f, 0.97f), 0.90f, 0.97f);
-    c[ImGuiCol_MenuBarBg] = BgTint(bgDark, 0.85f);
+    c[ImGuiCol_WindowBg] = BgTint(bgDark, 1.00f, bgAlpha);
+    c[ImGuiCol_ChildBg] = glassMode ? BgTint(bgMid, 1.10f, Clamp01(bgAlpha * 0.45f))
+                                    : BgTint(bgMid, 1.10f, minAlpha + 0.1f);
+    c[ImGuiCol_PopupBg] = lightTheme ? BgTint(bgLight, 0.90f)
+                                     : (glassMode ? BgTint(ImVec4(0.08f, 0.07f, 0.08f, 1.0f), 0.90f,
+                                                           std::max(0.82f, std::min(bgAlpha + 0.14f, 0.94f)))
+                                                  : BgTint(ImVec4(0.09f, 0.10f, 0.13f, 0.97f), 0.90f, 0.97f));
+    c[ImGuiCol_MenuBarBg] = glassMode ? BgTint(bgDark, 0.85f, Clamp01(bgAlpha * 0.72f)) : BgTint(bgDark, 0.85f);
     c[ImGuiCol_DockingEmptyBg] = BgTint(bgDark, 0.75f);
 
-    c[ImGuiCol_Border] = borderCol;
+    c[ImGuiCol_Border] = glassMode ? glassBorder : borderCol;
     c[ImGuiCol_BorderShadow] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
 
     // Neutral background, not MenuBGColor.
-    c[ImGuiCol_FrameBg] = BgTint(bgLight, 0.50f, minAlpha + 0.15f);
-    c[ImGuiCol_FrameBgHovered] = SurfaceHover();
-    c[ImGuiCol_FrameBgActive] = SurfaceActive();
+    c[ImGuiCol_FrameBg] = glassMode ? BgTint(bgLight, 0.50f, std::max(0.30f, std::min(bgAlpha * 0.58f, 0.58f)))
+                                    : BgTint(bgLight, 0.50f, minAlpha + 0.15f);
+    c[ImGuiCol_FrameBgHovered] = glassMode ? SurfaceHover(0.75f) : SurfaceHover();
+    c[ImGuiCol_FrameBgActive] = glassMode ? SurfaceActive(0.88f) : SurfaceActive();
 
-    c[ImGuiCol_TitleBg] = BgTint(bgTitle, 0.40f);
-    c[ImGuiCol_TitleBgActive] = TitleActive();
+    const float titleAlpha = glassMode ? std::max(0.65f, std::min(bgAlpha + 0.10f, 0.90f)) : 1.0f;
+    c[ImGuiCol_TitleBg] = BgTint(bgTitle, 0.40f, titleAlpha);
+    c[ImGuiCol_TitleBgActive] = TitleActive(titleAlpha);
     c[ImGuiCol_TitleBgCollapsed] = ImVec4(bgTitle.x, bgTitle.y, bgTitle.z, 0.75f);
 
-    c[ImGuiCol_ScrollbarBg] = BgTint(bgDark, 0.60f, minAlpha + 0.2f);
-    c[ImGuiCol_ScrollbarGrab] = AccentSoft();
+    c[ImGuiCol_ScrollbarBg] = glassMode ? ImVec4(0.00f, 0.00f, 0.00f, 0.08f) : BgTint(bgDark, 0.60f, minAlpha + 0.2f);
+    c[ImGuiCol_ScrollbarGrab] = glassMode ? AccentSoft(0.75f) : AccentSoft();
     c[ImGuiCol_ScrollbarGrabHovered] = AccentMed();
     c[ImGuiCol_ScrollbarGrabActive] = AccentStrong();
 
@@ -2428,15 +2440,15 @@ void MenuCommon::ApplyThemeStyle()
     c[ImGuiCol_SliderGrabActive] = AccentReadable();
     c[ImGuiCol_InputTextCursor] = AccentReadable();
 
-    c[ImGuiCol_Button] = AccentSoft();
-    c[ImGuiCol_ButtonHovered] = AccentMed();
+    c[ImGuiCol_Button] = glassMode ? AccentSoft(0.72f) : AccentSoft();
+    c[ImGuiCol_ButtonHovered] = glassMode ? AccentMed(0.88f) : AccentMed();
     c[ImGuiCol_ButtonActive] = AccentStrong();
 
-    c[ImGuiCol_Header] = AccentSoft(0.90f);
-    c[ImGuiCol_HeaderHovered] = AccentMed(0.95f);
+    c[ImGuiCol_Header] = glassMode ? AccentSoft(0.68f) : AccentSoft(0.90f);
+    c[ImGuiCol_HeaderHovered] = glassMode ? AccentMed(0.85f) : AccentMed(0.95f);
     c[ImGuiCol_HeaderActive] = AccentStrong();
 
-    c[ImGuiCol_Separator] = borderCol;
+    c[ImGuiCol_Separator] = glassMode ? glassSeparator : borderCol;
     c[ImGuiCol_SeparatorHovered] = AccentMed(0.85f);
     c[ImGuiCol_SeparatorActive] = AccentStrong();
 
