@@ -491,15 +491,17 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
               dx11Index, _real3 != nullptr ? _real3->GetCurrentBackBufferIndex() : 0xFFFFFFFF, _currentFakeIndex,
               _bufferCount);
 
-    // Some memes with Vk swapchains on Lunyx and overlays
-    if (_real != nullptr && !State::Instance().isRunningOnLinux)
+    // Skip presenting the hidden 1x1 OptiDx11SwapchainHost swapchain while presenting through _fgSwapChain.
+    // Presenting it triggers global DXGI Present hooks (e.g. dlssnr-amd NR Control flickers between
+    // the 1x1 host and the game window every frame) and risks blocking on an untimed Present call.
+    if (_real != nullptr && _fgSwapChain == nullptr && !State::Instance().isRunningOnLinux)
     {
-        UINT realFlags = Flags;
+        UINT realFlags = Flags | DXGI_PRESENT_DO_NOT_WAIT;
 
         // Do not wait for it
         auto realPresentResult = _real->Present(0, realFlags);
 
-        if (FAILED(realPresentResult))
+        if (FAILED(realPresentResult) && realPresentResult != DXGI_ERROR_WAS_STILL_DRAWING)
             LOG_WARN("hidden real DX11 Present failed: {:X}", (UINT) realPresentResult);
     }
 
